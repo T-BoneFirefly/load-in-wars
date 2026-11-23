@@ -56,6 +56,45 @@ def init_db():
             CREATE TABLE IF NOT EXISTS notes(
               match_id INTEGER, team INTEGER, text TEXT, updated REAL,
               PRIMARY KEY(match_id, team));
+            CREATE TABLE IF NOT EXISTS player_tokens(
+  	      player_id INTEGER,
+	      token_type TEXT,
+  	      amount INTEGER DEFAULT 0,
+	      PRIMARY KEY(player_id, token_type));
+	    CREATE TABLE IF NOT EXISTS cosmetics(
+  	      id TEXT PRIMARY KEY,
+  	      name TEXT,
+  	      category TEXT,
+  	      cost INTEGER,
+  	      currency_type TEXT);
+	    CREATE TABLE IF NOT EXISTS player_inventory(
+  	      player_id INTEGER,
+  	      cosmetic_id TEXT,
+  	      equipped INTEGER DEFAULT 0,
+  	      unlocked_at REAL,
+  	      PRIMARY KEY(player_id, cosmetic_id));
+	    CREATE TABLE IF NOT EXISTS player_trello_links(
+  	      player_id INTEGER PRIMARY KEY,
+  	      trello_member_id TEXT,
+  	      trello_username TEXT,
+  	      linked_at REAL);
+	    CREATE TABLE IF NOT EXISTS reward_log(
+  	      id INTEGER PRIMARY KEY,
+  	      player_id INTEGER,
+  	      description TEXT,
+  	      created REAL);
+	    CREATE TABLE IF NOT EXISTS processed_rewards(
+  	      reward_id TEXT PRIMARY KEY,
+  	      player_id INTEGER,
+  	      created REAL);
+	    CREATE TABLE IF NOT EXISTS crew_progress(
+	      key TEXT PRIMARY KEY,
+	      value INTEGER);
+	    CREATE TABLE IF NOT EXISTS map_unlocks(
+  	      map_name TEXT PRIMARY KEY,
+  	      unlocked INTEGER DEFAULT 0,
+  	      unlocked_at REAL);
+
             """
         )
         # Matches from older game versions can't be replayed by the new client: close them out.
