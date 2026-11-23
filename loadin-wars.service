@@ -1,0 +1,19 @@
+[Unit]
+Description=Load-In Wars game server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=t-bone
+WorkingDirectory=/home/t-bone/loadin-wars
+ExecStart=/usr/bin/python3 /home/t-bone/loadin-wars/server.py
+Environment=LOADIN_PORT=8090
+# Optional Teams turn pings (Workflows webhook URL):
+Environment="LOADIN_WEBHOOK=https://default0ec860ad04d24b83975154ddffe094.11.environment.api.powerplatform.com:443/powerautomate/automations/direct/cu/07/workflows/3a7296f5f93a4f45a03ae59ecf124b31/triggers/manual/paths/invoke?api-version=1&sp=%%2Ftriggers%%2Fmanual%%2Frun&sv=1.0&sig=dTRd0kceZwi_iXQonhaQV8mJxgimAHvLeG7z5UiRMwE"
+Environment=LOADIN_URL=http://10.100.16.104:8090
+Restart=always
+RestartSec=3
+Nice=5
+
+[Install]
+WantedBy=multi-user.target

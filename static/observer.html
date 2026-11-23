@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1920, height=1080">
+<title>Load-In Wars · Observer</title>
+<!--
+  Load-In Wars TV Observer (FanConnect / any browser-based signage)
+   1) Point the display at the Pi directly:   http://<pi-ip>:8090/observer
+   2) Or upload this file as an HTML app and set SERVER below (or ?server=http://<pi-ip>:8090).
+  Optional URL params:
+    match=auto | <id>   auto = follow the most recently active match (default)
+    replay=90           seconds idle before an instant replay of the last play (0 = off)
+    poll=10             seconds between checks for new turns
+-->
+<style>
+  html, body { margin:0; height:100%; background:#000; overflow:hidden; }
+  body { font-family: "Segoe UI", system-ui, Arial, sans-serif; color:#e8e9f3; }
+  #tv { position:absolute; left:0; top:0; width:1920px; height:1080px; transform-origin:0 0;
+        background:radial-gradient(ellipse at 50% 0%, #1c1638 0%, #07070d 70%); }
+  #top { position:absolute; left:40px; right:40px; top:28px; height:96px; display:flex; align-items:center; gap:36px; }
+  .logo { font-size:52px; font-weight:900; letter-spacing:6px; white-space:nowrap; }
+  .logo span { color:#ffb400; }
+  .meta { display:flex; flex-direction:column; gap:4px; flex:1; min-width:0; }
+  .meta .name { font-size:34px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .meta .sub { font-size:24px; color:#9195b5; }
+  .wind { font-size:28px; text-align:center; min-width:180px; }
+  .wind small { display:block; font-size:18px; color:#9195b5; letter-spacing:2px; }
+  .upnext { background:#ffb400; color:#111; border-radius:14px; padding:12px 24px; min-width:380px; }
+  .upnext small { display:block; font-size:18px; font-weight:700; letter-spacing:2px; opacity:.7; }
+  .upnext b { font-size:34px; }
+  .upnext .t { font-size:20px; }
+  #stage { position:absolute; left:40px; top:150px; width:1400px; height:640px; border-radius:16px; overflow:hidden;
+           box-shadow:0 0 0 3px #2b2e48, 0 20px 60px rgba(0,0,0,.6); }
+  #cv { width:1400px; height:640px; display:block; }
+  #side { position:absolute; left:1480px; right:40px; top:150px; height:640px; display:flex; flex-direction:column; gap:14px; overflow:hidden; }
+  .team { background:#141627; border-radius:12px; padding:12px 16px; border-left:8px solid; }
+  .team.out { opacity:.35; }
+  .team h3 { margin:0 0 6px; font-size:24px; letter-spacing:2px; text-transform:uppercase; }
+  .mem { display:grid; grid-template-columns: 22px 1fr 60px; align-items:center; gap:8px; font-size:22px; margin:3px 0; }
+  .mem .bar { grid-column: 2 / 4; height:8px; background:#0b0c16; border-radius:4px; overflow:hidden; margin-top:-2px; }
+  .mem .bar div { height:100%; }
+  .mem.dead { opacity:.4; text-decoration:line-through; }
+  .mem .hp { text-align:right; color:#9195b5; }
+  #ticker { position:absolute; left:40px; right:40px; top:820px; height:200px; display:grid; grid-template-columns:1fr 1fr; gap:14px 40px; align-content:start; }
+  .play { font-size:26px; padding:10px 18px; background:#141627; border-radius:10px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .play .n { color:#9195b5; margin-right:10px; }
+  .play.fresh { box-shadow: 0 0 0 2px #ffb400 inset; }
+  #lower { position:absolute; left:50%; bottom:28px; transform:translateX(-50%); background:rgba(8,8,16,.88); border:2px solid #ffb400;
+           border-radius:40px; padding:10px 30px; font-size:30px; font-weight:700; white-space:nowrap; display:none; }
+  #lower .tag { color:#ffb400; margin-right:12px; letter-spacing:2px; font-size:22px; }
+  #overlay { position:absolute; inset:0; display:none; align-items:center; justify-content:center; flex-direction:column;
+             background:rgba(5,5,12,.82); text-align:center; }
+  #overlay h1 { font-size:110px; margin:0; letter-spacing:6px; }
+  #overlay p { font-size:36px; color:#c9cbe0; margin:16px 0 0; }
+  #foot { position:absolute; right:40px; bottom:16px; font-size:20px; color:#6d7196; }
+  #status { position:absolute; left:40px; bottom:16px; font-size:18px; color:#6d7196; }
+</style>
+</head>
+<body>
+<div id="tv">
+  <div id="top">
+    <div class="logo">LOAD-IN <span>WARS</span></div>
+    <div class="meta"><div class="name" id="mName">Connecting…</div><div class="sub" id="mSub"></div></div>
+    <div class="wind" id="wind"></div>
+    <div class="upnext" id="upnext" style="display:none"></div>
+  </div>
+  <div id="stage"><canvas id="cv" width="1400" height="640"></canvas><div id="lower"></div></div>
+  <div id="side"></div>
+  <div id="ticker"></div>
+  <div id="overlay"></div>
+  <div id="status"></div>
+  <div id="foot"></div>
+</div>
+
+<script>
+// ===== CONFIG: set this when uploading the file to FanConnect (leave '' when served from the Pi) =====
+var SERVER = '';
+// =====================================================================================================
+(function () {
+  'use strict';
+  var qs = new URLSearchParams(location.search);
+  var server = (qs.get('server') || SERVER || (location.protocol.indexOf('http') === 0 ? location.origin : '')).replace(/\/+$/, '');
+  var CFG = { match: qs.get('match') || 'auto', replayEvery: +(qs.get('replay') || 90) * 1000, poll: Math.max(3, +(qs.get('poll') || 10)) * 1000 };
+  var VW = 1400, VH = 640;
+  var $ = function (s) { return document.querySelector(s); };
+
+  function fit() {
+    var s = Math.min(window.innerWidth / 1920, window.innerHeight / 1080), tv = $('#tv');
+    tv.style.transform = 'scale(' + s + ')';
+    tv.style.left = ((window.innerWidth - 1920 * s) / 2) + 'px';
+    tv.style.top = ((window.innerHeight - 1080 * s) / 2) + 'px';
+  }
+  window.addEventListener('resize', fit); fit();
+
+  if (!server) { $('#mName').textContent = 'Set the server address (SERVER or ?server=)'; return; }
+  $('#foot').textContent = 'Play at ' + server.replace(/^https?:\/\//, '');
+
+  function load(src, cb) {
+    var s = document.createElement('script'); s.src = server + '/' + src + '?v=' + Date.now();
+    s.onload = cb; s.onerror = function () { $('#mName').textContent = 'Can’t reach ' + server; setTimeout(function () { location.reload(); }, 30000); };
+    document.head.appendChild(s);
+  }
+  load('core.js', function () { load('render.js', start); });
+
+  function start() {
+    var L = window.LoadIn, RV = window.LoadInRender, RN = RV.create();
+    var TEAM_COLORS = L.TEAM_COLORS, TEAM_NAMES = L.TEAM_NAMES, WEAPONS = L.WEAPONS;
+    var FIT = RV.fitZoom(VW, VH);
+    var ctx = $('#cv').getContext('2d');
+    var cam = { x: L.W / 2, y: L.H / 2, z: FIT };
+    var O = { match: null, st: null, applied: 0, queue: [], runner: null, replaying: null, prevHp: null,
+              lastPre: null, lastTurn: null, post: null, instant: false, lastActivity: Date.now(), plays: [], loadedAt: 0, hold: 0 };
+
+    function esc(s) { return String(s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+    function rosterOf(id) { return O.match.config.roster.find(function (p) { return p.id === id; }) || { name: '?', team: 0 }; }
+    function wormOf(id) { return O.st.worms.find(function (w) { return w.id === id; }); }
+    function hpSnap() { var o = {}; O.st.worms.forEach(function (w) { o[w.id] = { hp: w.hp, alive: w.alive, taped: w.taped }; }); return o; }
+    function wormSnap() { return O.st.worms.map(function (w) { return { id: w.id, x: w.x, y: w.y, hp: w.hp, alive: w.alive, pit: !!w.pit, face: w.face, taped: w.taped }; }); }
+    function restoreWorms(snap) { snap.forEach(function (s) { Object.assign(wormOf(s.id), s, { vx: 0, vy: 0, air: false, rope: null }); }); }
+    function snapWorms(worms) {
+      if (!worms) return;
+      worms.forEach(function (r) {
+        var w = wormOf(r.id); if (!w) return;
+        if (r.x !== w.x) w.face = r.x > w.x ? 1 : -1;
+        Object.assign(w, { x: r.x, y: r.y, hp: r.hp, alive: r.alive, taped: !!r.taped, vx: 0, vy: 0, air: false, rope: null });
+        if (!r.alive && r.y > L.PIT - 2) w.pit = true;
+      });
+    }
+    function describe(t, before) {
+      var d = t.data, p = rosterOf(t.player_id), who = '<b style="color:' + TEAM_COLORS[p.team] + '">' + esc(p.name) + '</b>', txt;
+      if (d.skip && d.auto) txt = who + ' ran out of time';
+      else if (!d.fire) txt = who + ' held position';
+      else txt = who + ' · ' + WEAPONS[d.fire.w].icon + ' ' + WEAPONS[d.fire.w].name;
+      var hits = [];
+      O.st.worms.forEach(function (w) {
+        var b = before[w.id]; if (!b) return;
+        if (b.alive && !w.alive) hits.push(esc(w.name) + ' OUT');
+        else if (b.hp > w.hp) hits.push(esc(w.name) + ' −' + (b.hp - w.hp));
+        else if (!b.taped && w.taped) hits.push(esc(w.name) + ' taped');
+      });
+      if (hits.length) txt += ' → ' + hits.join(', ');
+      return txt;
+    }
+    function pushPlay(t, before) { O.plays.unshift({ idx: t.idx, html: describe(t, before), at: Date.now() }); O.plays = O.plays.slice(0, 6); }
+
+    // ---- turn application ----
+    function beginTurn() { O.lastPre = { m: O.st.m.slice(), worms: wormSnap() }; O.prevHp = hpSnap(); }
+    function endTurn(t) {
+      O.st.m = O.lastPre.m.slice();
+      (t.data.ops || []).forEach(function (op) { L.applyOp(O.st.m, op); });
+      O.st.proj = []; O.st.dirty = true;
+      snapWorms(t.data.worms);
+      O.lastTurn = t;
+    }
+    function applyFast(t) { beginTurn(); endTurn(t); pushPlay(t, O.prevHp); O.applied = t.idx + 1; }
+    function startReplay(t, instant) {
+      O.instant = instant;
+      if (instant) { O.post = { m: O.st.m.slice(), worms: wormSnap() }; O.st.m = O.lastPre.m.slice(); restoreWorms(O.lastPre.worms); O.prevHp = hpSnap(); }
+      else beginTurn();
+      O.st.dirty = true; O.st.ops = []; O.st.proj = []; O.st.fx = [];
+      O.st.wind = L.windFor(O.st.seed, t.idx);
+      O.replaying = t;
+      O.runner = new L.TurnRunner(O.st, t.player_id, t.data.acts, t.data.fire);
+      var d = t.data, p = rosterOf(t.player_id), what = d.fire ? (WEAPONS[d.fire.w].icon + ' ' + WEAPONS[d.fire.w].name) : (d.auto ? 'ran out of time' : 'held position');
+      lower('<span class="tag">' + (instant ? 'INSTANT REPLAY' : 'NEW PLAY') + '</span><span style="color:' + TEAM_COLORS[p.team] + '">' + esc(p.name) + '</span> · ' + what);
+      renderTop();
+    }
+    function finishReplay() {
+      var t = O.replaying;
+      if (O.instant) { O.st.m = O.post.m; restoreWorms(O.post.worms); O.st.proj = []; O.st.dirty = true; }
+      else { endTurn(t); pushPlay(t, O.prevHp); O.applied = t.idx + 1; }
+      O.runner = null; O.replaying = null; O.instant = false;
+      O.lastActivity = Date.now(); O.hold = Date.now() + 2500;
+      setTimeout(function () { if (!O.replaying) lower(null); }, 2500);
+      renderAll();
+    }
+
+    // ---- networking ----
+    function poll() {
+      fetch(server + '/api/observe/' + encodeURIComponent(CFG.match), { cache: 'no-store' })
+        .then(function (r) { return r.json(); })
+        .then(function (m) {
+          $('#status').textContent = '';
+          if (!m.id || (m.config.v || 1) < 3) { idleScreen(); return; }
+          if (!O.match || O.match.id !== m.id) return boot(m);
+          O.match = m; O.loadedAt = Date.now() / 1000;
+          for (var i = O.applied; i < m.turns.length; i++) {
+            var have = O.queue.some(function (q) { return q.idx === i; }) || (O.replaying && !O.instant && O.replaying.idx === i);
+            if (!have) O.queue.push(m.turns[i]);
+          }
+          renderAll();
+        })
+        .catch(function () { $('#status').textContent = 'Reconnecting to ' + server + '…'; });
+    }
+    function boot(m) {
+      O.match = m; O.loadedAt = Date.now() / 1000;
+      O.st = L.newState(m.seed, m.config.roster);
+      O.applied = 0; O.queue = []; O.runner = null; O.replaying = null; O.plays = []; O.lastTurn = null; O.lastPre = null;
+      var n = m.turns.length;
+      for (var i = 0; i < n - 1; i++) applyFast(m.turns[i]);
+      if (n) O.queue.push(m.turns[n - 1]);   // open with the most recent play
+      $('#overlay').style.display = 'none';
+      renderAll();
+    }
+    function idleScreen() {
+      O.match = null;
+      var ov = $('#overlay');
+      ov.style.display = 'flex';
+      ov.innerHTML = '<h1>LOAD-IN <span style="color:#ffb400">WARS</span></h1><p>No matches yet. Start one at <b>' + esc(server.replace(/^https?:\/\//, '')) + '</b></p>';
+      $('#mName').textContent = 'Standing by'; $('#mSub').textContent = ''; $('#wind').innerHTML = ''; $('#upnext').style.display = 'none';
+      $('#side').innerHTML = ''; $('#ticker').innerHTML = '';
+    }
+
+    // ---- UI ----
+    function lower(html) { var el = $('#lower'); if (html) { el.innerHTML = html; el.style.display = 'block'; } else el.style.display = 'none'; }
+    function timeLeft() {
+      var m = O.match, now = m.now + (Date.now() / 1000 - O.loadedAt);
+      var s = Math.max(0, m.turn_started + m.config.timeout_h * 3600 - now), h = Math.floor(s / 3600), mn = Math.floor((s % 3600) / 60);
+      return h ? h + 'h ' + mn + 'm' : mn + 'm';
+    }
+    function renderTop() {
+      var m = O.match; if (!m) return;
+      var idx = O.replaying ? O.replaying.idx : m.turns.length;
+      var alive = O.st.worms.filter(function (w) { return w.alive; }).length;
+      $('#mName').textContent = m.name;
+      $('#mSub').textContent = 'Match #' + m.id + ' · Turn ' + (idx + 1) + ' · ' + alive + ' of ' + O.st.worms.length + ' crew still standing';
+      var wind = L.windFor(m.seed, idx), pct = Math.round(Math.abs(wind) / 0.04 * 100);
+      var arrow = wind === 0 ? '·' : (wind > 0 ? '→' : '←').repeat(1 + Math.round(pct / 34));
+      $('#wind').innerHTML = '<small>WIND</small>' + arrow + ' ' + pct + '%';
+      var un = $('#upnext');
+      if (m.status === 'active' && m.current != null && !O.replaying && !O.queue.length) {
+        var p = rosterOf(m.current);
+        un.style.display = ''; un.style.background = TEAM_COLORS[p.team];
+        un.innerHTML = '<small>UP NEXT · TEAM ' + TEAM_NAMES[p.team].toUpperCase() + '</small><b>' + esc(p.name) + '</b> <span class="t">· ' + timeLeft() + ' left</span>';
+      } else un.style.display = 'none';
+    }
+    function renderSide() {
+      var m = O.match; if (!m) return;
+      $('#side').innerHTML = m.config.team_order.map(function (t) {
+        var ws = O.st.worms.filter(function (w) { return w.team === t; });
+        var out = !ws.some(function (w) { return w.alive; });
+        return '<div class="team ' + (out ? 'out' : '') + '" style="border-color:' + TEAM_COLORS[t] + '"><h3 style="color:' + TEAM_COLORS[t] + '">' + TEAM_NAMES[t] + (out ? ' · OUT' : '') + '</h3>' +
+          ws.map(function (w) {
+            var turn = m.status === 'active' && m.current === w.id;
+            return '<div class="mem ' + (w.alive ? '' : 'dead') + '"><span>' + (turn ? '▶' : '') + '</span><span>' + esc(w.name) + (w.taped && w.alive ? ' 🩹' : '') + '</span><span class="hp">' + w.hp + '</span>' +
+              '<div class="bar"><div style="width:' + (w.hp / w.maxHp * 100) + '%;background:' + TEAM_COLORS[t] + '"></div></div></div>';
+          }).join('') + '</div>';
+      }).join('');
+    }
+    function renderTicker() {
+      $('#ticker').innerHTML = O.plays.map(function (p, i) {
+        return '<div class="play ' + (i === 0 && Date.now() - p.at < 60000 ? 'fresh' : '') + '"><span class="n">T' + (p.idx + 1) + '</span>' + p.html + '</div>';
+      }).join('');
+    }
+    function renderOver() {
+      var m = O.match, ov = $('#overlay');
+      if (m.status === 'over' && !O.replaying && !O.queue.length) {
+        var w = m.winner;
+        ov.style.display = 'flex';
+        ov.innerHTML = w >= 0
+          ? '<h1 style="color:' + TEAM_COLORS[w] + '">TEAM ' + TEAM_NAMES[w].toUpperCase() + ' WINS</h1><p>' +
+            esc(m.config.roster.filter(function (p) { return p.team === w; }).map(function (p) { return p.name; }).join(' · ')) + '</p>'
+          : '<h1>DRAW</h1><p>Nobody survived the load-in.</p>';
+      } else ov.style.display = 'none';
+    }
+    function renderAll() { renderTop(); renderSide(); renderTicker(); renderOver(); }
+
+    // ---- broadcast camera: follow the action during plays, show the whole arena otherwise ----
+    function updateCam() {
+      var tgt = null, z = FIT;
+      if (O.replaying || Date.now() < O.hold) {
+        var p = O.st.proj[0];
+        if (p) { tgt = { x: p.x, y: Math.max(0, p.y) }; z = 1.35; }
+        else if (O.replaying) { tgt = wormOf(O.replaying.player_id); z = 1.6; }
+        else if (O.lastTurn) { tgt = cam; z = cam.z; }
+      }
+      if (!tgt) tgt = { x: L.W / 2, y: L.H / 2 };
+      cam.x += (tgt.x - cam.x) * 0.08; cam.y += (tgt.y - cam.y) * 0.08; cam.z += (z - cam.z) * 0.05;
+      RV.clampCam(cam, VW, VH);
+    }
+
+    function frame(now) {
+      requestAnimationFrame(frame);
+      if (!O.match || !O.st) return;
+      if (!O.runner) {
+        var t = O.queue.shift();
+        if (t) startReplay(t, false);
+        else if (CFG.replayEvery > 0 && O.lastTurn && O.lastTurn.data.fire && O.match.status === 'active' &&
+                 Date.now() - O.lastActivity > CFG.replayEvery) startReplay(O.lastTurn, true);
+        else L.tickFx(O.st);
+      }
+      for (var i = 0; i < 2 && O.runner; i++) if (O.runner.step()) finishReplay();
+      updateCam();
+      var active = O.replaying ? O.replaying.player_id : (O.match.status === 'active' ? O.match.current : null);
+      var o = { cam: cam, VW: VW, VH: VH, activeId: active, minimap: false };
+      RN.draw(ctx, O.st, now, o);
+      if (cam.z > FIT + 0.05) RN.drawHud(ctx, O.st, o);
+    }
+
+    poll();
+    setInterval(poll, CFG.poll);
+    setInterval(function () { if (O.match) { renderTop(); renderTicker(); } }, 30000);
+    setTimeout(function () { location.reload(); }, 6 * 3600 * 1000);
+    requestAnimationFrame(frame);
+  }
+})();
+</script>
+</body>
+</html>

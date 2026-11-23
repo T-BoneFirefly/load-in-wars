@@ -1,0 +1,710 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Load-In Wars</title>
+<style>
+  :root { --bg:#0e0f1a; --panel:#181a2b; --line:#2b2e48; --text:#e8e9f3; --dim:#9195b5; --accent:#ffb400; --good:#2ecc71; --bad:#e74c3c; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.4 system-ui, Segoe UI, sans-serif; }
+  header { display:flex; align-items:center; gap:16px; padding:10px 18px; background:#090a12; border-bottom:2px solid var(--accent); }
+  header h1 { margin:0; font-size:22px; letter-spacing:3px; font-weight:900; }
+  header h1 span { color:var(--accent); }
+  header .who { margin-left:auto; color:var(--dim); }
+  header a { color:var(--accent); text-decoration:none; cursor:pointer; }
+  main { padding:16px 18px; max-width:1600px; margin:0 auto; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px 16px; margin-bottom:14px; }
+  h2 { margin:0 0 10px; font-size:16px; text-transform:uppercase; letter-spacing:1px; color:var(--accent); }
+  h3 { margin:12px 0 6px; font-size:12px; text-transform:uppercase; letter-spacing:1px; color:var(--dim); }
+  input, select, textarea { background:#0f1020; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:6px 8px; font:inherit; }
+  button { background:#2a2d4a; color:var(--text); border:1px solid #3b3f66; border-radius:6px; padding:7px 12px; font:inherit; cursor:pointer; }
+  button:hover:not(:disabled) { border-color:var(--accent); }
+  button:disabled { opacity:.4; cursor:default; }
+  button.primary { background:var(--accent); color:#111; border:none; font-weight:700; }
+  button.on { background:var(--accent); color:#111; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .err { color:var(--bad); min-height:1.2em; }
+  .dim { color:var(--dim); }
+  .grid2 { display:grid; grid-template-columns: 1fr 1fr; gap:14px; }
+  @media (max-width:900px){ .grid2 { grid-template-columns:1fr; } }
+  .match { display:flex; align-items:center; gap:10px; padding:10px; border:1px solid var(--line); border-radius:8px; margin-bottom:8px; cursor:pointer; }
+  .match:hover { border-color:var(--accent); }
+  .match.yours { border-color:var(--accent); box-shadow:0 0 0 1px var(--accent) inset; }
+  .pill { font-size:11px; padding:2px 8px; border-radius:20px; background:#2a2d4a; }
+  .pill.turn { background:var(--accent); color:#111; font-weight:700; }
+  .dot { display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:4px; vertical-align:middle; }
+  .rosterRow { display:flex; align-items:center; gap:8px; padding:4px 0; }
+  .rosterRow label { flex:1; }
+  #game { display:grid; grid-template-columns: 1fr 320px; gap:14px; }
+  @media (max-width:1100px){ #game { grid-template-columns:1fr; } }
+  #stage { position:relative; }
+  canvas#cv { width:100%; aspect-ratio:16/9; display:block; border-radius:10px; border:1px solid var(--line); background:#000; cursor:crosshair; }
+  #hud { display:flex; gap:14px; align-items:center; flex-wrap:wrap; margin-bottom:8px; }
+  #hud .big { font-size:16px; font-weight:700; }
+  #banner { position:absolute; top:12px; left:50%; transform:translateX(-50%); background:rgba(0,0,0,.75); border:1px solid var(--accent); padding:6px 14px; border-radius:20px; display:none; }
+  #camBar { position:absolute; left:10px; bottom:10px; display:flex; gap:6px; }
+  #camBar button { padding:4px 9px; font-size:12px; background:rgba(20,22,40,.85); }
+  .weapons { display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-bottom:8px; }
+  .weapons button { text-align:left; font-size:13px; padding:6px 8px; }
+  .weapons small { display:block; color:inherit; opacity:.75; }
+  .slider { display:grid; grid-template-columns:60px 1fr 40px; align-items:center; gap:6px; margin:6px 0; }
+  .fuel { flex:1; height:10px; background:#0f1020; border-radius:5px; overflow:hidden; border:1px solid var(--line); }
+  #fuelbar { height:100%; background:var(--good); width:100%; }
+  button.fire { width:100%; font-size:18px; padding:10px; margin-top:8px; letter-spacing:2px; }
+  .tools { display:grid; grid-template-columns:1fr 1fr; gap:6px; }
+  .tools button { font-size:13px; padding:6px 8px; }
+  .hint { background:#0f1020; border:1px dashed #3b3f66; border-radius:6px; padding:6px 8px; font-size:12px; margin-top:8px; }
+  .team { margin-bottom:8px; }
+  .member { display:flex; align-items:center; gap:6px; font-size:13px; padding:2px 0 2px 14px; }
+  .member .hp { flex:1; height:6px; background:#0f1020; border-radius:3px; overflow:hidden; }
+  .member .hp div { height:100%; }
+  .member.dead { opacity:.45; text-decoration:line-through; }
+  #log { max-height:220px; overflow:auto; font-size:12px; }
+  #log div { padding:3px 0; border-bottom:1px solid var(--line); }
+  textarea { width:100%; min-height:80px; resize:vertical; }
+  kbd { background:#2a2d4a; border-radius:3px; padding:0 4px; font-size:11px; }
+  .keys { font-size:12px; line-height:1.9; }
+</style>
+</head>
+<body>
+<header>
+  <h1>LOAD-IN <span>WARS</span></h1>
+  <a id="toLobby">← Matches</a>
+  <div class="who" id="who"></div>
+</header>
+<main id="main"></main>
+
+<script src="core.js"></script>
+<script src="render.js"></script>
+<script>
+(() => {
+'use strict';
+const L = window.LoadIn, RV = window.LoadInRender, { W, H, TEAM_COLORS, TEAM_NAMES, WEAPONS } = L;
+const VW = 1280, VH = 720, ZOOM_DEFAULT = 2, ZOOM_MAX = 3.2, ZOOM_FIT = RV.fitZoom(VW, VH);
+const WEAPON_KEYS = Object.keys(WEAPONS);
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+let me = JSON.parse(localStorage.getItem('loadin_me') || 'null');
+let pollTimer = null, rafId = null, G = null, RN = null;
+
+async function api(path, body) {
+  const r = await fetch('/api/' + path, {
+    method: body ? 'POST' : 'GET',
+    headers: { 'Content-Type': 'application/json', 'X-Key': me ? me.key : '' },
+    body: body ? JSON.stringify(body) : undefined
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+function setWho() {
+  $('#who').innerHTML = me ? `Signed in as <b>${esc(me.name)}</b> · <a id="signout">Sign out</a>` : '';
+  if (me) $('#signout').onclick = () => { localStorage.removeItem('loadin_me'); me = null; route(); };
+}
+function stopAll() { clearInterval(pollTimer); pollTimer = null; cancelAnimationFrame(rafId); rafId = null; G = null; }
+$('#toLobby').onclick = () => { location.hash = ''; };
+window.addEventListener('hashchange', route);
+
+function route() {
+  stopAll(); setWho();
+  const m = location.hash.match(/^#\/match\/(\d+)/);
+  if (!me) return showSignIn();
+  if (m) return showGame(+m[1]);
+  showLobby();
+}
+
+// ================= SIGN IN =================
+function showSignIn() {
+  $('#main').innerHTML = `
+    <div class="card" style="max-width:420px;margin:40px auto">
+      <h2>Report to load-in</h2>
+      <p class="dim">Pick a crew name and a 4–8 digit PIN. Use the same name and PIN to sign in on any device.</p>
+      <div class="row" style="margin-bottom:8px"><input id="nm" placeholder="Name" maxlength="20" style="flex:1"><input id="pin" placeholder="PIN" inputmode="numeric" maxlength="8" style="width:90px" type="password"></div>
+      <div class="row"><button class="primary" id="reg">New player</button><button id="login">Sign in</button></div>
+      <p class="err" id="err"></p>
+    </div>`;
+  const go = async kind => {
+    try {
+      me = await api(kind, { name: $('#nm').value, pin: $('#pin').value });
+      localStorage.setItem('loadin_me', JSON.stringify(me)); route();
+    } catch (e) { $('#err').textContent = e.message; }
+  };
+  $('#reg').onclick = () => go('register');
+  $('#login').onclick = () => go('login');
+}
+
+// ================= LOBBY =================
+function timeLeft(started, hours, now) {
+  const s = Math.max(0, started + hours * 3600 - (now || Date.now() / 1000));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
+  return h ? `${h}h ${m}m` : `${m}m`;
+}
+async function showLobby() {
+  $('#main').innerHTML = `
+    <div class="grid2">
+      <div class="card"><h2>Matches</h2><div id="mlist" class="dim">Loading…</div></div>
+      <div class="card"><h2>New match</h2>
+        <div class="row" style="margin-bottom:8px">
+          <input id="mname" placeholder="Match name" value="Load-In" maxlength="40" style="flex:1">
+          <label class="dim">Turn timer <select id="mto"><option value="4">4h</option><option value="12">12h</option><option value="24" selected>24h</option><option value="48">48h</option></select></label>
+        </div>
+        <label class="dim"><input type="checkbox" id="mbal" checked> Balance uneven teams (smaller teams get more HP per worm)</label>
+        <p class="dim" style="margin:10px 0 4px">Pick 2–8 players and assign teams. Any mix works (2v2, 3v3v2, 1v3, free-for-all…).</p>
+        <div id="roster"></div>
+        <div class="row" style="margin-top:10px"><button class="primary" id="create">Start match</button><span class="err" id="cerr"></span></div>
+      </div>
+    </div>`;
+  const players = await api('players');
+  $('#roster').innerHTML = players.map(p => `
+    <div class="rosterRow">
+      <label><input type="checkbox" data-id="${p.id}" ${p.id === me.id ? 'checked' : ''}> ${esc(p.name)}</label>
+      <select data-team="${p.id}">${TEAM_NAMES.map((t, i) => `<option value="${i}">${t}</option>`).join('')}</select>
+    </div>`).join('') || '<p class="dim">No players yet. Share this page’s address so people can sign up.</p>';
+  $('#create').onclick = async () => {
+    const roster = [...document.querySelectorAll('#roster input:checked')].map(cb => ({ id: +cb.dataset.id, team: +$(`select[data-team="${cb.dataset.id}"]`).value }));
+    try {
+      const r = await api('matches', { name: $('#mname').value, timeout_h: +$('#mto').value, balance: $('#mbal').checked, roster });
+      location.hash = '#/match/' + r.id;
+    } catch (e) { $('#cerr').textContent = e.message; }
+  };
+  const load = async () => {
+    const ms = await api('matches');
+    if (!$('#mlist')) return;
+    $('#mlist').innerHTML = ms.length ? ms.map(m => {
+      const mine = m.status === 'active' && m.current === me.id;
+      const teams = [...new Set(m.roster.map(p => p.team))].map(t => `<span class="dot" style="background:${TEAM_COLORS[t]}"></span>${m.roster.filter(p => p.team === t).map(p => esc(p.name)).join(', ')}`).join(' &nbsp;vs&nbsp; ');
+      const status = m.status === 'over'
+        ? `<span class="pill">${m.winner >= 0 ? TEAM_NAMES[m.winner] + ' won' : 'Closed / draw'}</span>`
+        : mine ? `<span class="pill turn">YOUR TURN · ${timeLeft(m.turn_started, m.timeout_h)}</span>`
+               : `<span class="pill">${esc(m.current_name || '')}’s turn</span>`;
+      return `<div class="match ${mine ? 'yours' : ''}" data-id="${m.id}"><div style="flex:1"><b>${esc(m.name)}</b> <span class="dim">#${m.id} · ${m.turns} turns</span><br><small>${teams}</small></div>${status}</div>`;
+    }).join('') : '<p class="dim">No matches yet.</p>';
+    document.querySelectorAll('.match').forEach(el => el.onclick = () => { location.hash = '#/match/' + el.dataset.id; });
+  };
+  await load();
+  pollTimer = setInterval(load, 30000);
+}
+
+// ================= GAME =================
+function showGame(mid) {
+  $('#main').innerHTML = `
+    <div id="game">
+      <div>
+        <div id="hud" class="card" style="margin-bottom:8px;padding:10px 14px"></div>
+        <div id="stage">
+          <canvas id="cv" width="${VW}" height="${VH}"></canvas><div id="banner"></div>
+          <div id="camBar"><button id="camMe" title="C">⌖ Follow</button><button id="camFit" title="Z">⤢ Overview</button><button id="camIn">＋</button><button id="camOut">－</button></div>
+        </div>
+        <div class="card keys" style="margin-top:8px;padding:8px 14px">
+          <b>Move</b> <kbd>A</kbd><kbd>D</kbd> walk · <kbd>W</kbd> jump · <kbd>S</kbd> backflip &nbsp;|&nbsp;
+          <b>Aim</b> click the map · <kbd>R</kbd><kbd>F</kbd> angle (Shift = 5°) · <kbd>Q</kbd><kbd>E</kbd> power · <kbd>1</kbd>–<kbd>6</kbd> weapon · <kbd>Space</kbd> fire &nbsp;|&nbsp;
+          <b>Tools</b> <kbd>T</kbd> tape measure · <kbd>B</kbd> road case &nbsp;|&nbsp;
+          <b>Camera</b> <kbd>←</kbd><kbd>↑</kbd><kbd>↓</kbd><kbd>→</kbd> pan · right-drag pan · wheel zoom · <kbd>C</kbd> follow · <kbd>Z</kbd> overview · click minimap to jump
+        </div>
+      </div>
+      <div>
+        <div class="card" id="ctrlCard"><h2>Your turn</h2><div id="controls"></div></div>
+        <div class="card"><h2>Crews</h2><div id="teams"></div></div>
+        <div class="card" id="notesCard" style="display:none"><h2>Team notes</h2><p class="dim" style="margin-top:0">Only your team can see this.</p><textarea id="notes" maxlength="2000"></textarea><div class="row"><button id="saveNotes">Save</button><span class="dim" id="notesMsg"></span></div></div>
+        <div class="card"><h2>Show log</h2><div id="log"></div></div>
+      </div>
+    </div>`;
+  G = { mid, match: null, st: null, applied: 0, mode: 'loading', runner: null, queue: [], pre: null,
+        keys: {}, mouse: null, weapon: 'tshirt', angle: 45, power: 60, ctl: null, acts: [], pending: [], jump: 0,
+        buildMode: false, tx: null, prevHp: null, loadedAt: Date.now() / 1000,
+        cam: { x: W / 2, y: H / 2, z: ZOOM_FIT, tz: ZOOM_DEFAULT, free: false, snap: true }, mini: null, drag: null };
+  if (!RN) RN = RV.create();
+  bindInput();
+  loadMatch(true);
+  pollTimer = setInterval(() => { if (G && (G.mode === 'wait' || G.mode === 'over')) loadMatch(false); }, 12000);
+  rafId = requestAnimationFrame(frame);
+}
+
+async function loadMatch(first) {
+  const g = G;
+  let m;
+  try { m = await api('match/' + g.mid); } catch (e) { $('#main').innerHTML = `<div class="card err">${esc(e.message)}</div>`; return; }
+  if (g !== G) return;
+  G.match = m; G.loadedAt = Date.now() / 1000;
+  if ((m.config.v || 1) < 3) {
+    $('#main').innerHTML = `<div class="card">This match was played on an older version of the arena and can’t be shown. <a href="#" style="color:var(--accent)">Back to matches</a></div>`;
+    stopAll(); return;
+  }
+  if (first) {
+    G.st = L.newState(m.seed, m.config.roster);
+    const seen = +(localStorage.getItem('loadin_seen_' + m.id) || 0);
+    const start = Math.max(0, Math.min(m.turns.length, Math.max(seen, m.turns.length - 8)));
+    for (let i = 0; i < start; i++) applyFast(m.turns[i]);
+    G.applied = start;
+    if (m.notes) {
+      $('#notesCard').style.display = '';
+      $('#notes').value = m.notes.text;
+      $('#saveNotes').onclick = async () => {
+        try { await api(`match/${m.id}/notes`, { text: $('#notes').value }); $('#notesMsg').textContent = 'Saved'; }
+        catch (e) { $('#notesMsg').textContent = e.message; }
+      };
+    }
+  } else if (m.notes && document.activeElement !== $('#notes')) {
+    $('#notes').value = m.notes.text;
+  }
+  for (let i = G.applied; i < m.turns.length; i++)
+    if (!G.queue.some(q => q.idx === i) && !(G.replaying && G.replaying.idx === i)) G.queue.push(m.turns[i]);
+  if (G.queue.length) {
+    G.mode = 'replay';
+    showBanner(`▶ Replaying ${G.queue.length} turn${G.queue.length > 1 ? 's' : ''} · <a id="skipRp" style="color:var(--accent);cursor:pointer">skip</a>`);
+    $('#skipRp').onclick = skipReplay;
+  } else enterIdle();
+  renderSide();
+}
+
+function nameOf(id) { const p = G.match.config.roster.find(p => p.id === id); return p ? p.name : '?'; }
+function wormOf(id) { return G.st.worms.find(w => w.id === id); }
+
+function logTurn(t, before) {
+  const d = t.data, who = nameOf(t.player_id), acts = d.acts || [];
+  let txt;
+  if (d.skip && d.auto) txt = `${esc(who)} ran out of time`;
+  else if (!d.fire) txt = `${esc(who)} held position`;
+  else txt = `${esc(who)} used ${WEAPONS[d.fire.w].icon} ${WEAPONS[d.fire.w].name}`;
+  const tapes = acts.filter(a => a[0] === 't').length;
+  if (tapes) txt += ` · swung on the tape ×${tapes}`;
+  if (acts.some(a => a[0] === 'b')) txt += ' · dropped a road case';
+  const hits = [];
+  for (const w of G.st.worms) {
+    const b = before[w.id];
+    if (!b) continue;
+    if (b.hp > w.hp) hits.push(`${esc(w.name)} −${b.hp - w.hp}`);
+    if (b.alive && !w.alive) hits.push(`<b>${esc(w.name)} is OUT</b>`);
+    if (!b.taped && w.taped && w.alive) hits.push(`${esc(w.name)} taped down`);
+  }
+  if (hits.length) txt += ': ' + hits.join(', ');
+  const el = document.createElement('div');
+  el.innerHTML = `<span class="dim">T${t.idx + 1}</span> ${txt}`;
+  $('#log').prepend(el);
+}
+
+function snapWorms(worms) {
+  if (!worms) return;
+  for (const r of worms) {
+    const w = wormOf(r.id); if (!w) continue;
+    if (r.x !== w.x) w.face = r.x > w.x ? 1 : -1;
+    Object.assign(w, { x: r.x, y: r.y, hp: r.hp, alive: r.alive, taped: !!r.taped, vx: 0, vy: 0, air: false, rope: null });
+    if (!r.alive && r.y > L.PIT - 2) w.pit = true;
+  }
+}
+function hpSnapshot() { const o = {}; for (const w of G.st.worms) o[w.id] = { hp: w.hp, alive: w.alive, taped: w.taped }; return o; }
+
+function applyFast(t) {
+  const before = hpSnapshot();
+  for (const op of t.data.ops || []) L.applyOp(G.st.m, op);
+  snapWorms(t.data.worms);
+  G.st.dirty = true;
+  logTurn(t, before);
+}
+
+function startReplayTurn(t) {
+  const st = G.st;
+  G.pre = st.m.slice(); G.prevHp = hpSnapshot();
+  st.ops = []; st.proj = []; st.wind = L.windFor(st.seed, t.idx);
+  G.replaying = t;
+  G.runner = new L.TurnRunner(st, t.player_id, t.data.acts, t.data.fire);
+  renderHud(); renderTeams();
+}
+function finishReplayTurn() {
+  const t = G.replaying, st = G.st;
+  st.m = G.pre; for (const op of t.data.ops || []) L.applyOp(st.m, op);   // server record is authoritative
+  st.proj = []; st.dirty = true;
+  snapWorms(t.data.worms);
+  logTurn(t, G.prevHp);
+  G.runner = null; G.replaying = null; G.applied = t.idx + 1;
+  localStorage.setItem('loadin_seen_' + G.mid, G.applied);
+}
+function skipReplay() {
+  if (G.replaying) finishReplayTurn();
+  while (G.queue.length) { const t = G.queue.shift(); applyFast(t); G.applied = t.idx + 1; }
+  localStorage.setItem('loadin_seen_' + G.mid, G.applied);
+  enterIdle(); renderSide();
+}
+
+function enterIdle() {
+  hideBanner();
+  const m = G.match;
+  if (m.status === 'over') G.mode = 'over';
+  else if (m.current === me.id && G.applied === m.turns.length) {
+    G.mode = 'live';
+    const w = wormOf(me.id);
+    const saved = JSON.parse(localStorage.getItem('loadin_aim_' + G.mid) || 'null');
+    G.angle = saved ? saved.a : (w.x < W / 2 ? 45 : 135);
+    G.power = saved ? saved.p : 60;
+    G.ctl = L.startCtl(w); G.acts = []; G.pending = []; G.jump = 0;
+    G.buildMode = false; G.tx = null;
+    G.pre = G.st.m.slice(); G.prevHp = hpSnapshot();
+    G.st.ops = []; G.st.proj = []; G.st.wind = L.windFor(G.st.seed, m.turns.length);
+    if (L.ammoLeft(m.turns, me.id, G.weapon) <= 0) G.weapon = 'tshirt';
+    G.cam.free = false;
+  } else G.mode = 'wait';
+  renderSide();
+}
+
+// ---------- live turn ----------
+function record(code) {
+  const last = G.acts[G.acts.length - 1];
+  if (last && typeof last[0] === 'number' && last[1] === code) last[0]++; else G.acts.push([1, code]);
+}
+function liveTick() {
+  const st = G.st, w = wormOf(me.id);
+  let changed = false;
+  while (G.pending.length) {
+    const ev = G.pending.shift();
+    if (L.applyEvent(st, w, ev, G.ctl)) { G.acts.push(ev); changed = true; }
+  }
+  let code = 0;
+  if (G.keys.KeyA || G.keys.btnL) code |= 1;
+  if (G.keys.KeyD || G.keys.btnR) code |= 2;
+  if (w.rope) { if (G.keys.KeyW) code |= 16; if (G.keys.KeyS) code |= 32; }
+  else if (G.jump) code |= G.jump;
+  G.jump = 0;
+  const wasRope = !!w.rope;
+  L.controlTick(st, w, code, G.ctl); L.tickFx(st);
+  record(code);
+  if (wasRope !== !!w.rope) changed = true;
+  updateFuel();
+  if (changed) renderControls();
+  if (!w.alive) submitTurn(null);
+}
+function canFire() {
+  const wp = WEAPONS[G.weapon], w = wormOf(me.id);
+  return G.mode === 'live' && L.settledAll(G.st) && w && !w.rope && L.ammoLeft(G.match.turns, me.id, G.weapon) > 0 && (wp.kind !== 'drop' || G.tx !== null);
+}
+function fire() {
+  if (!canFire()) return;
+  const f = { w: G.weapon }, kind = WEAPONS[G.weapon].kind;
+  if (kind === 'proj') { f.a = G.angle; f.p = G.power; }
+  if (kind === 'crawl') f.a = G.angle;
+  if (kind === 'drop') f.tx = Math.round(G.tx);
+  localStorage.setItem('loadin_aim_' + G.mid, JSON.stringify({ a: G.angle, p: G.power }));
+  G.fireInput = f; G.buildMode = false; G.cam.free = false;
+  G.runner = new L.TurnRunner(G.st, me.id, [], f);
+  G.mode = 'firing'; renderControls();
+}
+async function submitTurn(f) {
+  if (G.mode === 'submitting') return;
+  G.mode = 'submitting'; renderControls();
+  const st = G.st, before = G.prevHp;
+  const body = {
+    expect: G.match.turns.length, acts: G.acts, fire: f, ops: st.ops, skip: !f,
+    worms: st.worms.map(w => ({ id: w.id, x: Math.round(w.x * 100) / 100, y: Math.round(w.y * 100) / 100, hp: w.hp, alive: w.alive, taped: !!w.taped }))
+  };
+  try {
+    await api(`match/${G.mid}/turn`, body);
+    const t = { idx: G.match.turns.length, player_id: me.id, data: body };
+    st.m = G.pre; for (const op of body.ops) L.applyOp(st.m, op);
+    st.dirty = true; snapWorms(body.worms); logTurn(t, before);
+    G.applied = t.idx + 1; localStorage.setItem('loadin_seen_' + G.mid, G.applied);
+    G.mode = 'wait';
+    await loadMatch(false);
+  } catch (e) {
+    alert('Turn not saved: ' + e.message + '\nThe match will reload.');
+    route();
+  }
+}
+
+// ---------- camera ----------
+function setZoom(z, anchor) {
+  const c = G.cam, nz = Math.max(ZOOM_FIT, Math.min(ZOOM_MAX, z));
+  if (anchor) {  // keep the point under the cursor fixed
+    const before = RV.toWorld({ x: c.x, y: c.y, z: c.z }, VW, VH, anchor.sx, anchor.sy);
+    c.z = c.tz = nz;
+    const after = RV.toWorld(c, VW, VH, anchor.sx, anchor.sy);
+    c.x += before.x - after.x; c.y += before.y - after.y; c.free = true;
+  } else c.tz = nz;
+}
+function updateCamera() {
+  const c = G.cam, ps = 14 / c.z;
+  let panned = false;
+  if (G.keys.ArrowLeft) { c.x -= ps; panned = true; }
+  if (G.keys.ArrowRight) { c.x += ps; panned = true; }
+  if (G.keys.ArrowUp) { c.y -= ps; panned = true; }
+  if (G.keys.ArrowDown) { c.y += ps; panned = true; }
+  if (panned) c.free = true;
+  if (!c.free) {
+    let tgt = null;
+    const p = G.st.proj[0];
+    if (p) tgt = { x: p.x, y: Math.max(p.y, 0) };
+    else if (G.replaying) tgt = wormOf(G.replaying.player_id);
+    else if (G.mode === 'live' || G.mode === 'firing' || G.mode === 'submitting') tgt = wormOf(me.id);
+    else if (G.match.status === 'active') tgt = wormOf(G.match.current);
+    if (tgt) {
+      const k = c.snap ? 1 : 0.1;
+      c.x += (tgt.x - c.x) * k; c.y += (tgt.y - 30 - c.y) * k;
+      c.snap = false;
+    }
+  }
+  c.z += (c.tz - c.z) * 0.2;
+  RV.clampCam(c, VW, VH);
+}
+
+// ---------- input ----------
+function bindInput() {
+  const cv = $('#cv');
+  const scr = e => { const r = cv.getBoundingClientRect(); return { sx: (e.clientX - r.left) * VW / r.width, sy: (e.clientY - r.top) * VH / r.height }; };
+  const toWorld = e => { const s = scr(e); return RV.toWorld(G.cam, VW, VH, s.sx, s.sy); };
+  const inMini = s => G.mini && s.sx >= G.mini.x && s.sx <= G.mini.x + G.mini.w && s.sy >= G.mini.y && s.sy <= G.mini.y + G.mini.h;
+  cv.addEventListener('contextmenu', e => e.preventDefault());
+  cv.addEventListener('mousedown', e => { if (e.button === 1 || e.button === 2) { G.drag = scr(e); e.preventDefault(); } });
+  window.addEventListener('mouseup', () => { if (G) G.drag = null; });
+  cv.addEventListener('mousemove', e => {
+    G.mouse = toWorld(e);
+    if (G.drag) {
+      const s = scr(e);
+      G.cam.x -= (s.sx - G.drag.sx) / G.cam.z; G.cam.y -= (s.sy - G.drag.sy) / G.cam.z;
+      G.drag = s; G.cam.free = true;
+    }
+  });
+  cv.addEventListener('mouseleave', () => { G.mouse = null; });
+  cv.addEventListener('wheel', e => { e.preventDefault(); setZoom(G.cam.z * Math.exp(-e.deltaY * 0.0015), scr(e)); }, { passive: false });
+  cv.addEventListener('click', e => {
+    const s = scr(e);
+    if (inMini(s)) {
+      G.cam.x = (s.sx - G.mini.x) / G.mini.w * W; G.cam.y = (s.sy - G.mini.y) / G.mini.h * H; G.cam.free = true;
+      return;
+    }
+    if (G.mode !== 'live') return;
+    const p = toWorld(e), w = wormOf(me.id);
+    if (G.buildMode) {
+      G.pending.push(['b', Math.round(p.x), Math.round(p.y)]);
+      G.buildMode = false; renderControls();
+    } else if (WEAPONS[G.weapon].kind === 'drop') { G.tx = Math.max(5, Math.min(W - 5, p.x)); renderControls(); }
+    else if (!w.rope) {
+      const a = Math.atan2(-(p.y - w.y), p.x - w.x) * 180 / Math.PI;
+      G.angle = Math.round((a + 360) % 360); syncSliders();
+    }
+  });
+  $('#camMe').onclick = () => { G.cam.free = false; if (G.cam.tz <= ZOOM_FIT + 0.01) G.cam.tz = ZOOM_DEFAULT; };
+  $('#camFit').onclick = () => toggleOverview();
+  $('#camIn').onclick = () => setZoom(G.cam.tz * 1.25);
+  $('#camOut').onclick = () => setZoom(G.cam.tz / 1.25);
+
+  document.onkeydown = e => {
+    if (!G) return;
+    const k = e.code, el = document.activeElement;
+    if (el && ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) && el.type !== 'range') return;
+    if (k.startsWith('Arrow')) { G.keys[k] = true; e.preventDefault(); return; }
+    if (k === 'KeyC') { G.cam.free = false; if (G.cam.tz <= ZOOM_FIT + 0.01) G.cam.tz = ZOOM_DEFAULT; return; }
+    if (k === 'KeyZ') { toggleOverview(); return; }
+    if (k === 'Equal' || k === 'NumpadAdd') { setZoom(G.cam.tz * 1.25); return; }
+    if (k === 'Minus' || k === 'NumpadSubtract') { setZoom(G.cam.tz / 1.25); return; }
+    if (k === 'Escape' && G.buildMode) { G.buildMode = false; renderControls(); return; }
+    if (G.mode !== 'live') return;
+    const w = wormOf(me.id), step = e.shiftKey ? 5 : 1, right = Math.cos(G.angle * Math.PI / 180) >= 0;
+    let handled = true;
+    switch (k) {
+      case 'KeyA': case 'KeyD': G.keys[k] = true; break;
+      case 'KeyW': if (w.rope) G.keys.KeyW = true; else if (!e.repeat) G.jump = 4; break;
+      case 'KeyS': if (w.rope) G.keys.KeyS = true; else if (!e.repeat) G.jump = 8; break;
+      case 'KeyT': if (!e.repeat) tapeToggle(); break;
+      case 'Space': if (!e.repeat) { if (w.rope) G.pending.push(['x']); else fire(); } break;
+      case 'KeyR': G.angle = (G.angle + (right ? step : -step) + 360) % 360; syncSliders(); break;
+      case 'KeyF': G.angle = (G.angle - (right ? step : -step) + 360) % 360; syncSliders(); break;
+      case 'KeyQ': G.power = Math.max(5, G.power - step); syncSliders(); break;
+      case 'KeyE': G.power = Math.min(100, G.power + step); syncSliders(); break;
+      case 'KeyB': if (!G.ctl.built) { G.buildMode = !G.buildMode; renderControls(); } break;
+      default: {
+        const n = /^Digit([1-6])$/.exec(k);
+        if (n) { const wk = WEAPON_KEYS[+n[1] - 1]; if (wk && L.ammoLeft(G.match.turns, me.id, wk) > 0) { G.weapon = wk; G.tx = null; renderControls(); } }
+        else handled = false;
+      }
+    }
+    if (handled) e.preventDefault();
+  };
+  document.onkeyup = e => { if (G) G.keys[e.code] = false; };
+  window.onblur = () => { if (G) G.keys = {}; };
+}
+function toggleOverview() {
+  const c = G.cam;
+  if (c.tz > ZOOM_FIT + 0.01) { c.prevZ = c.tz; c.tz = ZOOM_FIT; }
+  else { c.tz = c.prevZ || ZOOM_DEFAULT; c.free = false; }
+}
+function tapeToggle() {
+  const w = wormOf(me.id);
+  if (w.rope) G.pending.push(['x']);
+  else if (G.ctl.tapes > 0 && !G.ctl.taped) G.pending.push(['t', G.angle]);
+}
+
+// ---------- side panels ----------
+function renderSide() { renderHud(); renderControls(); renderTeams(); }
+
+function windLabel(wind) {
+  const pct = Math.round(Math.abs(wind) / 0.04 * 100);
+  const arrow = wind === 0 ? '·' : (wind > 0 ? '→' : '←').repeat(1 + Math.round(pct / 34));
+  return { arrow, pct };
+}
+
+function renderHud() {
+  if (!G || !G.match) return;
+  const m = G.match;
+  const turnIdx = G.replaying ? G.replaying.idx : m.turns.length;
+  const wl = windLabel(L.windFor(m.seed, turnIdx));
+  let who;
+  if (G.replaying) who = `Replay: <b>${esc(nameOf(G.replaying.player_id))}</b>`;
+  else if (m.status === 'over') who = m.winner >= 0 ? `<b style="color:${TEAM_COLORS[m.winner]}">Team ${TEAM_NAMES[m.winner]} wins!</b>` : '<b>Draw: everyone is out</b>';
+  else {
+    const p = m.config.roster.find(p => p.id === m.current);
+    who = m.current === me.id ? '<b style="color:var(--accent)">YOUR TURN</b>' : `Waiting on <b style="color:${TEAM_COLORS[p.team]}">${esc(p.name)}</b>`;
+    who += ` <span class="dim">· ${timeLeft(m.turn_started, m.config.timeout_h, m.now + (Date.now() / 1000 - G.loadedAt))} left</span>`;
+  }
+  $('#hud').innerHTML = `<span class="big">${esc(m.name)}</span><span class="dim">Turn ${turnIdx + 1}</span><span>Wind <b>${wl.arrow}</b> <span class="dim">${wl.pct}%</span></span><span>${who}</span>
+    ${m.status === 'over' ? '<button class="primary" id="rematch">Rematch</button>' : ''}`;
+  if ($('#rematch')) $('#rematch').onclick = async () => {
+    try { const r = await api(`match/${m.id}/rematch`, {}); location.hash = '#/match/' + r.id; } catch (e) { alert(e.message); }
+  };
+}
+
+function renderControls() {
+  const card = $('#ctrlCard'); if (!card || !G) return;
+  const mine = G.match && G.match.config.roster.some(p => p.id === me.id);
+  const w = G.st && wormOf(me.id);
+  const title = card.querySelector('h2');
+  if (!mine) { title.textContent = 'Spectating'; $('#controls').innerHTML = '<p class="dim">You are not in this match.</p>'; return; }
+  if (w && !w.alive && G.mode !== 'submitting') { title.textContent = 'Eliminated'; $('#controls').innerHTML = '<p class="dim">Your worm is out for the rest of this round. Keep watching and coaching through team notes.</p>'; return; }
+  if (G.mode === 'over') { title.textContent = 'Round over'; $('#controls').innerHTML = '<p class="dim">Start a rematch from the bar above the map.</p>'; return; }
+  if (G.mode !== 'live' && G.mode !== 'firing' && G.mode !== 'submitting') {
+    title.textContent = 'Stand by';
+    $('#controls').innerHTML = `<p class="dim">${G.mode === 'replay' ? 'Watching the replay…' : 'Not your turn. This page checks for new turns automatically. Pan around with the arrow keys to scout.'}</p>`;
+    return;
+  }
+  title.textContent = 'Your turn';
+  const turns = G.match.turns, busy = G.mode !== 'live', wpn = WEAPONS[G.weapon], ctl = G.ctl, roping = w && w.rope;
+  let hint = '';
+  if (ctl.taped) hint = '🩹 You were gaff-taped: no moving, jumping, or tape measure this turn. You can still fire.';
+  else if (roping) hint = '📏 Swinging: <kbd>A</kbd>/<kbd>D</kbd> pump · <kbd>W</kbd>/<kbd>S</kbd> reel in/out · <kbd>T</kbd> or <kbd>Space</kbd> let go. You can re-shoot the tape mid-air.';
+  else if (G.buildMode) hint = '📦 Click the map near you to place a road case. <kbd>Esc</kbd> cancels.';
+  $('#controls').innerHTML = `
+    <div class="weapons">${WEAPON_KEYS.map((k, i) => {
+      const wp = WEAPONS[k], left = L.ammoLeft(turns, me.id, k);
+      return `<button data-w="${k}" class="${G.weapon === k ? 'on' : ''}" ${left <= 0 || busy ? 'disabled' : ''} title="${esc(wp.desc)}">${i + 1} ${wp.icon} ${wp.name}<small>${left === Infinity ? '∞' : left + ' left'}</small></button>`;
+    }).join('')}</div>
+    <div class="dim" style="font-size:12px;margin-bottom:6px">${esc(wpn.desc)}</div>
+    <div style="${wpn.kind === 'proj' || wpn.kind === 'crawl' ? '' : 'display:none'}">
+      <div class="slider"><span>Angle</span><input type="range" id="ang" min="0" max="359" ${busy ? 'disabled' : ''}><span id="angv"></span></div>
+      <div class="slider" style="${wpn.kind === 'proj' ? '' : 'display:none'}"><span>Power</span><input type="range" id="pow" min="5" max="100" ${busy ? 'disabled' : ''}><span id="powv"></span></div>
+    </div>
+    ${wpn.kind === 'crawl' ? '<p class="dim" style="font-size:12px;margin:2px 0">Aim left or right to pick its direction.</p>' : ''}
+    ${wpn.kind === 'drop' ? `<p>${G.tx === null ? 'Click the map to pick the drop spot.' : 'Drop spot set. Click again to move it.'}</p>` : ''}
+    <h3>Movement</h3>
+    <div class="row"><button id="bl" ${busy || ctl.taped ? 'disabled' : ''}>◀ A</button><div class="fuel" title="Movement left"><div id="fuelbar"></div></div><button id="br" ${busy || ctl.taped ? 'disabled' : ''}>D ▶</button><button id="bj" ${busy || ctl.taped ? 'disabled' : ''} title="W">Jump</button></div>
+    <h3>Tools</h3>
+    <div class="tools">
+      <button id="tape" class="${roping ? 'on' : ''}" ${busy || ctl.taped || (!roping && ctl.tapes <= 0) ? 'disabled' : ''}>📏 ${roping ? 'Let go (T)' : `Tape Measure (T)<br><small>${ctl.tapes} left this turn</small>`}</button>
+      <button id="build" class="${G.buildMode ? 'on' : ''}" ${ctl.built || busy || roping ? 'disabled' : ''}>📦 ${ctl.built ? 'Case placed' : 'Road Case (B)'}<br><small>1 per turn</small></button>
+    </div>
+    ${hint ? `<div class="hint">${hint}</div>` : ''}
+    <button class="primary fire" id="fireBtn" ${busy || roping ? 'disabled' : ''}>${G.mode === 'firing' ? 'GO!' : G.mode === 'submitting' ? 'Saving…' : 'FIRE'}</button>
+    <div class="row" style="margin-top:8px"><button id="pass" ${busy || roping ? 'disabled' : ''} style="flex:1">End turn without firing</button></div>`;
+  document.querySelectorAll('.weapons button').forEach(b => b.onclick = () => { G.weapon = b.dataset.w; G.tx = null; renderControls(); });
+  syncSliders(); updateFuel();
+  $('#ang').oninput = e => { G.angle = +e.target.value; syncSliders(); };
+  $('#pow').oninput = e => { G.power = +e.target.value; syncSliders(); };
+  const hold = (el, k) => {
+    el.onpointerdown = () => { G.keys[k] = true; };
+    el.onpointerup = el.onpointerleave = () => { G.keys[k] = false; };
+  };
+  hold($('#bl'), 'btnL'); hold($('#br'), 'btnR');
+  $('#bj').onclick = () => { G.jump = 4; };
+  $('#tape').onclick = tapeToggle;
+  $('#build').onclick = () => { G.buildMode = !G.buildMode; renderControls(); };
+  $('#fireBtn').onclick = fire;
+  $('#pass').onclick = () => { if (L.settledAll(G.st) && confirm('End your turn without firing?')) submitTurn(null); };
+}
+
+function syncSliders() {
+  if (!$('#ang')) return;
+  $('#ang').value = G.angle; $('#pow').value = G.power;
+  $('#angv').textContent = G.angle + '°'; $('#powv').textContent = G.power;
+}
+function updateFuel() { if ($('#fuelbar') && G.ctl) $('#fuelbar').style.width = (G.ctl.fuel / L.MAX_FUEL * 100) + '%'; }
+
+function renderTeams() {
+  if (!G || !G.match || !G.st) return;
+  const m = G.match;
+  $('#teams').innerHTML = m.config.team_order.map(t => {
+    const ws = G.st.worms.filter(w => w.team === t);
+    return `<div class="team"><span class="dot" style="background:${TEAM_COLORS[t]}"></span><b>${TEAM_NAMES[t]}</b>
+      ${ws.map(w => `<div class="member ${w.alive ? '' : 'dead'}">${m.current === w.id && m.status === 'active' ? '▶' : ''} ${esc(w.name)}${w.id === me.id ? ' (you)' : ''}${w.taped && w.alive ? ' 🩹' : ''}
+        <div class="hp"><div style="width:${w.hp / w.maxHp * 100}%;background:${TEAM_COLORS[t]}"></div></div><span class="dim">${w.hp}</span></div>`).join('')}</div>`;
+  }).join('') + `<p class="dim" style="font-size:12px;margin:4px 0 0">Teams take turns in order; teammates alternate. Eliminated players sit out until the round ends.</p>`;
+}
+
+function showBanner(html) { const b = $('#banner'); if (b) { b.innerHTML = html; b.style.display = 'block'; } }
+function hideBanner() { const b = $('#banner'); if (b) b.style.display = 'none'; }
+
+// ---------- aiming overlay (world space) ----------
+function drawOverlay(ctx, now) {
+  if (G.mode !== 'live') return;
+  const w = wormOf(me.id); if (!w || !w.alive) return;
+  const wp = WEAPONS[G.weapon];
+  if (G.buildMode) {
+    ctx.strokeStyle = 'rgba(255,255,255,.2)'; ctx.setLineDash([4, 6]); ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(w.x, w.y, L.BUILD_RANGE, 0, 7); ctx.stroke(); ctx.setLineDash([]);
+    if (G.mouse) {
+      const r = L.caseRect(G.mouse.x, G.mouse.y), ok = L.validCase(G.st, w, G.mouse.x, G.mouse.y);
+      ctx.fillStyle = ok ? 'rgba(46,204,113,.45)' : 'rgba(231,76,60,.45)'; ctx.fillRect(r[0], r[1], r[2], r[3]);
+    }
+    return;
+  }
+  if (w.rope) return;
+  const a = G.angle * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a);
+  // tape measure preview: where the tape would stick
+  if (G.ctl.tapes > 0 && !G.ctl.taped) {
+    const hit = L.tapeCast(G.st, w, G.angle);
+    ctx.strokeStyle = 'rgba(245,197,24,.25)'; ctx.setLineDash([2, 6]); ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(w.x, w.y); ctx.lineTo(hit ? hit.x : w.x + ca * L.TAPE_LEN, hit ? hit.y : w.y - sa * L.TAPE_LEN); ctx.stroke(); ctx.setLineDash([]);
+    if (hit) { ctx.strokeStyle = 'rgba(245,197,24,.8)'; ctx.beginPath(); ctx.arc(hit.x, hit.y, 4, 0, 7); ctx.stroke(); }
+  }
+  if (wp.kind === 'proj') {
+    const len = 26 + G.power * 0.7;
+    w.face = ca >= 0 ? 1 : -1;
+    ctx.strokeStyle = 'rgba(255,180,0,.9)'; ctx.lineWidth = 1.5; ctx.setLineDash([4, 4]);
+    ctx.beginPath(); ctx.moveTo(w.x, w.y); ctx.lineTo(w.x + ca * len, w.y - sa * len); ctx.stroke(); ctx.setLineDash([]);
+    ctx.beginPath(); ctx.arc(w.x + ca * len, w.y - sa * len, 4, 0, 7); ctx.stroke();
+  } else if (wp.kind === 'crawl') {
+    const d = ca >= 0 ? 1 : -1; w.face = d;
+    ctx.fillStyle = 'rgba(255,180,0,.9)';
+    ctx.beginPath(); ctx.moveTo(w.x + d * 34, w.y); ctx.lineTo(w.x + d * 20, w.y - 7); ctx.lineTo(w.x + d * 20, w.y + 7); ctx.fill();
+  } else if (wp.kind === 'drop') {
+    const x = G.tx !== null ? G.tx : G.mouse ? G.mouse.x : null;
+    if (x !== null) {
+      ctx.strokeStyle = G.tx !== null ? 'rgba(231,76,60,.9)' : 'rgba(255,255,255,.35)'; ctx.setLineDash([6, 6]); ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, L.PIT); ctx.stroke(); ctx.setLineDash([]);
+    }
+  } else if (wp.kind === 'self') {
+    ctx.strokeStyle = `rgba(63,169,255,${0.4 + Math.sin(now / 200) * 0.2})`; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(w.x, w.y, wp.r, 0, 7); ctx.stroke();
+  }
+}
+
+function frame(now) {
+  rafId = requestAnimationFrame(frame);
+  if (!G || !G.st) return;
+  if (G.mode === 'replay') {
+    if (!G.runner) { const t = G.queue.shift(); if (t) startReplayTurn(t); else enterIdle(); }
+    for (let i = 0; i < 2 && G.runner; i++) if (G.runner.step()) { finishReplayTurn(); renderTeams(); }
+  } else if (G.mode === 'live') liveTick();
+  else if (G.mode === 'firing') { if (G.runner.step()) { G.runner = null; renderTeams(); submitTurn(G.fireInput); } }
+  else L.tickFx(G.st);
+  const cv = $('#cv'); if (!cv) return;
+  updateCamera();
+  const ctx = cv.getContext('2d');
+  const active = G.replaying ? G.replaying.player_id : (G.match.status === 'active' ? G.match.current : null);
+  const o = { cam: G.cam, VW, VH, activeId: active };
+  RN.draw(ctx, G.st, now, o);
+  drawOverlay(ctx, now);
+  G.mini = RN.drawHud(ctx, G.st, o);
+}
+
+route();
+setInterval(() => { if (G && G.match) renderHud(); }, 30000);
+})();
+</script>
+</body>
+</html>
