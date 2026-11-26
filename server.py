@@ -17,6 +17,7 @@ import sqlite3
 import threading
 import time
 import urllib.request
+import progression
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
@@ -94,9 +95,10 @@ def init_db():
   	      map_name TEXT PRIMARY KEY,
   	      unlocked INTEGER DEFAULT 0,
   	      unlocked_at REAL);
-
             """
         )
+        progression.seed(c)
+
         # Matches from older game versions can't be replayed by the new client: close them out.
         for m in c.execute("SELECT id, config FROM matches WHERE status='active'").fetchall():
             if json.loads(m["config"]).get("v", 1) < GAME_VERSION:
@@ -443,8 +445,10 @@ class Handler(BaseHTTPRequestHandler):
                 roster = [{"id": p["id"], "name": p["name"], "team": p["team"]} for p in cfg["roster"]]
                 return create_match(c, m["name"], roster, cfg["timeout_h"], cfg.get("balance", True), self.host())
 
+        result = progression.handle(self, method, parts, c)
+        if result is not None:
+            return result
         raise ApiError(404, "Not found")
-
 
 def create_match(c, name, roster, timeout_h, balance, host):
     if not (2 <= len(roster) <= MAX_PLAYERS):

@@ -1,0 +1,142 @@
+"""Load-In Wars v4 - progression module (tokens, cosmetics, locker API).
+
+Kept separate from server.py so gameplay code stays untouched.
+server.py calls:
+  progression.seed(c)                          inside init_db()
+  progression.handle(self, method, parts, c)   at the end of Handler.api()
+"""
+import time
+
+TOKEN_TYPES = ("universal", "hockey", "concert")
+
+# (id, name, category, cost, currency)
+CATALOG = [
+    # ---- Universal ----
+    ("hat_white", "White Hard Hat", "hat", 5, "universal"),
+    ("hat_red", "Red Hard Hat", "hat", 5, "universal"),
+    ("hat_blue", "Blue Hard Hat", "hat", 5, "universal"),
+    ("hat_black", "Black Hard Hat", "hat", 5, "universal"),
+    ("hat_neon", "Neon Green Hard Hat", "hat", 5, "universal"),
+    ("hat_orange", "Safety Orange Hard Hat", "hat", 5, "universal"),
+    ("eyes_safety", "Safety Glasses", "eyes", 5, "universal"),
+    ("eyes_sunglasses", "Sunglasses", "eyes", 5, "universal"),
+    ("eyes_angry", "Angry Eyes", "eyes", 5, "universal"),
+    ("eyes_sleepy", "Sleepy Eyes", "eyes", 5, "universal"),
+    ("eyes_crossed", "Cross-Eyed", "eyes", 5, "universal"),
+    ("title_mission", "Technician On A Mission", "title", 10, "universal"),
+    ("title_eic", "Engineer In Charge", "title", 10, "universal"),
+    ("title_iptv", "IPTV Black Belt", "title", 10, "universal"),
+    ("title_wrangler", "Cable Wrangler", "title", 10, "universal"),
+    ("title_showready", "Show Ready", "title", 10, "universal"),
+    ("trail_lightning", "Lightning Trail", "trail", 15, "universal"),
+    ("trail_fire", "Fire Trail", "trail", 15, "universal"),
+    ("trail_spark", "Spark Trail", "trail", 15, "universal"),
+    ("trail_smoke", "Smoke Trail", "trail", 15, "universal"),
+    ("trail_confetti", "Confetti Trail", "trail", 15, "universal"),
+    ("emote_worm", "Worm Dance", "emote", 25, "universal"),
+    # ---- Hockey ----
+    ("acc_foamfinger", "Foam Finger", "accessory", 5, "hockey"),
+    ("acc_facepaint", "Face Paint", "accessory", 5, "hockey"),
+    ("hat_thunderbug", "ThunderBug Hat", "hat", 10, "hockey"),
+    ("title_1stline", "1st Line Center", "title", 10, "hockey"),
+    ("title_backwards", "Able To Skate Backwards", "title", 10, "hockey"),
+    ("title_putmein", "Put Me In Coach", "title", 10, "hockey"),
+    ("title_bench", "Benchwarmer", "title", 10, "hockey"),
+    ("hat_bolt_home", "Lightning Helmet (Home)", "hat", 15, "hockey"),
+    ("hat_bolt_away", "Lightning Helmet (Away)", "hat", 15, "hockey"),
+    ("hat_bolt_remix", "Lightning Helmet (Hometown Remix)", "hat", 15, "hockey"),
+    ("emote_goal", "Goal Celebration", "emote", 25, "hockey"),
+    ("emote_tesla", "Tesla Coil Celebration", "emote", 50, "hockey"),
+    # ---- Concert ----
+    ("acc_vip", "VIP Credential", "accessory", 10, "concert"),
+    ("acc_tour", "Tour Credential", "accessory", 15, "concert"),
+    ("title_allaccess", "All Access", "title", 10, "concert"),
+    ("title_onthelist", "On The List", "title", 10, "concert"),
+    ("title_realvip", "The Real VIP", "title", 10, "concert"),
+    ("title_a1", "A1 From Day 1", "title", 10, "concert"),
+    ("emote_rock", "Rock & Roll Celebration", "emote", 25, "concert"),
+]
+
+
+def rarity(cost):
+    if cost >= 40:
+        return "Legendary"
+    if cost >= 25:
+        return "Epic"
+    if cost >= 15:
+        return "Rare"
+    if cost >= 10:
+        return "Uncommon"
+    return "Common"
+
+
+def seed(c):
+    """Load/refresh the cosmetic catalog. Safe to run on every startup."""
+    c.executemany(
+        "INSERT OR REPLACE INTO cosmetics(id, name, category, cost, currency_type) VALUES(?,?,?,?,?)",
+        CATALOG,
+    )
+
+
+# ---------------- helpers (used later by the Trello watcher) ----------------
+def get_tokens(c, pid):
+    out = {t: 0 for t in TOKEN_TYPES}
+    for r in c.execute("SELECT token_type, amount FROM player_tokens WHERE player_id=?", (pid,)):
+        out[r[0]] = r[1]
+    return out
+
+
+def add_tokens(c, pid, token_type, n):
+    c.execute(
+        "INSERT INTO player_tokens(player_id, token_type, amount) VALUES(?,?,?) "
+        "ON CONFLICT(player_id, token_type) DO UPDATE SET amount = amount + excluded.amount",
+        (pid, token_type, n),
+    )
+
+
+def log_reward(c, pid, text):
+    c.execute("INSERT INTO reward_log(player_id, description, created) VALUES(?,?,?)", (pid, text, time.time()))
+
+
+def get_inventory(c, pid):
+    rows = c.execute(
+        "SELECT i.cosmetic_id, i.equipped, i.unlocked_at, k.name, k.category, k.cost, k.currency_type "
+        "FROM player_inventory i JOIN cosmetics k ON k.id = i.cosmetic_id "
+        "WHERE i.player_id=? ORDER BY k.category, k.name",
+        (pid,),
+    ).fetchall()
+    return [{"id": r[0], "equipped": bool(r[1]), "unlocked_at": r[2], "name": r[3], "category": r[4],
+             "rarity": rarity(r[5]), "currency": r[6]} for r in rows]
+
+
+# ---------------- API ----------------
+def handle(handler, method, parts, c):
+    """Return a JSON-able result for progression routes, or None if the route isn't ours."""
+    p0 = parts[0] if parts else ""
+
+    if method == "GET" and p0 == "locker":
+        me = handler.me(c)
+        inv = get_inventory(c, me["id"])
+        return {"player": {"id": me["id"], "name": me["name"]},
+                "tokens": get_tokens(c, me["id"]),
+                "inventory": inv,
+                "equipped": {i["category"]: i["id"] for i in inv if i["equipped"]}}
+
+    if method == "GET" and p0 == "store":
+        me = handler.me(c)
+        tokens = get_tokens(c, me["id"])
+        owned = {r[0] for r in c.execute("SELECT cosmetic_id FROM player_inventory WHERE player_id=?", (me["id"],))}
+        items = []
+        for r in c.execute("SELECT id, name, category, cost, currency_type FROM cosmetics ORDER BY currency_type, cost, name"):
+            items.append({"id": r[0], "name": r[1], "category": r[2], "cost": r[3], "currency": r[4],
+                          "rarity": rarity(r[3]), "owned": r[0] in owned,
+                          "affordable": tokens.get(r[4], 0) >= r[3]})
+        return {"tokens": tokens, "items": items}
+
+    if method == "GET" and p0 == "rewards":
+        me = handler.me(c)
+        rows = c.execute("SELECT description, created FROM reward_log WHERE player_id=? ORDER BY created DESC LIMIT 50",
+                         (me["id"],)).fetchall()
+        return [{"description": r[0], "created": r[1]} for r in rows]
+
+    return None
