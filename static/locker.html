@@ -24,6 +24,7 @@
   button:disabled { opacity:.4; cursor:default; }
   button.primary { background:var(--accent); color:#111; border:none; font-weight:700; }
   button.danger { background:#5a1d1d; border-color:#8a2b2b; }
+  button.small { padding:3px 10px; font-size:12px; }
   .tokens { display:flex; gap:12px; flex-wrap:wrap; }
   .tok { background:#0f1020; border:1px solid var(--line); border-radius:10px; padding:10px 16px; min-width:130px; }
   .tok b { font-size:24px; display:block; }
@@ -51,6 +52,7 @@
   table { width:100%; border-collapse:collapse; font-size:13px; }
   td, th { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); }
   th { color:var(--dim); font-weight:600; }
+  td.act { white-space:nowrap; text-align:right; }
 </style>
 </head>
 <body>
@@ -67,10 +69,11 @@
 (() => {
 'use strict';
 const $ = s => document.querySelector(s);
-const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
 const me = JSON.parse(localStorage.getItem('loadin_me') || 'null');
 const CUR = { universal: 'Universal', hockey: 'Hockey', concert: 'Concert' };
 const CAT = { hat: 'Headwear', eyes: 'Eyes', accessory: 'Accessories', title: 'Titles', trail: 'Projectile Trails', emote: 'Celebrations' };
+const TEAMS = ['Red', 'Blue', 'Green', 'Gold', 'Purple', 'Orange', 'Teal', 'Pink'];
 let tab = 'store', store = null, locker = null, admin = null, flash = null;
 
 if (!me) {
@@ -119,7 +122,7 @@ function itemHtml(it, mode) {
   const price = mode === 'store' ? `<span class="pill">${it.cost} ${CUR[it.currency]}</span>` : `<span class="pill">${CUR[it.currency]}</span>`;
   const note = it.category === 'emote' ? '<div class="note">Plays in matches in an upcoming update.</div>' : '';
   return `<div class="item ${it.owned || mode === 'inv' ? 'owned' : ''} ${eq ? 'eq' : ''}">
-    <canvas data-pv="${it.id}" width="${PV_W}" height="${PV_H}" title="Preview on your worm"></canvas>
+    <canvas data-pv="${it.id}" width="${PV_W}" height="${PV_H}" title="Preview"></canvas>
     <div class="name">${esc(it.name)}</div>
     <div class="meta"><span class="pill r-${it.rarity}">${it.rarity}</span>${price}${eq ? '<span class="pill" style="background:var(--good);color:#111">Equipped</span>' : ''}</div>
     ${note}
@@ -127,7 +130,7 @@ function itemHtml(it, mode) {
   </div>`;
 }
 
-// ---------- live previews: the item on your worm, combined with what you already have equipped ----------
+// ---------- live previews: only the advertised item, on a plain worm ----------
 const PV_W = 240, PV_H = 120, PV_S = 3.6, BOX = { w: PV_W / PV_S, h: PV_H / PV_S };
 const FEET = BOX.h - 8;
 let pvs = [], pvLast = 0;
@@ -189,11 +192,28 @@ function pvFrame(now) {
 }
 requestAnimationFrame(pvFrame);
 
+function matchesHtml() {
+  const ms = admin.matches || [];
+  if (!ms.length) return '<p class="dim">No matches.</p>';
+  return `<table><tr><th>#</th><th>Match</th><th>Players</th><th>Status</th><th>Turns</th><th></th></tr>
+    ${ms.map(m => {
+      const status = m.status === 'active'
+        ? `<span style="color:var(--good)">Active</span>${m.current ? ` · ${esc(m.current)}’s turn` : ''}`
+        : (m.winner >= 0 ? `Over · ${TEAMS[m.winner] || 'Team ' + m.winner} won` : 'Over · no winner');
+      return `<tr><td>${m.id}</td><td>${esc(m.name)}</td><td>${esc(m.players.join(', '))}</td><td>${status}</td><td>${m.turns}</td>
+        <td class="act">${m.status === 'active' ? `<button class="small" data-endm="${m.id}">End</button> ` : ''}<button class="small danger" data-delm="${m.id}">Remove</button></td></tr>`;
+    }).join('')}</table>
+    <p class="note">End stops a match with no winner and keeps it in the list. Remove deletes it and its turn history; this can’t be undone.</p>`;
+}
+
 function adminHtml() {
   const opts = admin.players.map(p => `<option value="${p.id}" ${p.id === me.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
   const items = admin.items.map(i => `<option value="${i.id}">${esc(CAT[i.category] || i.category)} · ${esc(i.name)}</option>`).join('');
   const toks = admin.token_types.map(t => `<option value="${t}">${CUR[t] || t}</option>`).join('');
   return `
+    <h3 style="margin-top:0">Matches</h3>
+    ${matchesHtml()}
+    <h3>Player</h3>
     <div class="adm"><label>Player <select id="aPlayer">${opts}</select></label></div>
     <h3>Cosmetics</h3>
     <div class="adm">
@@ -213,7 +233,64 @@ function adminHtml() {
     <table><tr><th>Player</th><th>Universal</th><th>Hockey</th><th>Concert</th><th>Cosmetics owned</th></tr>
     ${admin.players.map(p => `<tr><td>${esc(p.name)}</td><td>${p.tokens.universal}</td><td>${p.tokens.hockey}</td><td>${p.tokens.concert}</td><td>${p.owned}</td></tr>`).join('')}
     </table>
-    <p class="dim">After giving yourself cosmetics, equip them from the My Locker tab.</p>`;
+    <p class="dim">After giving yourself cosmetics, equip them from the My Locker tab.</p>
+    <h3>Trello</h3>
+    <div class="adm">
+      <select id="aTrello" style="min-width:280px"><option value="">Loading Trello users…</option></select>
+      <button data-admin="tlink">Link selected player to this Trello user</button>
+    </div>
+    <div class="adm">
+      <button data-admin="tfeed">Send test work highlight to the observer</button>
+      <button data-admin="tmap">Send test arena unlock to the observer</button>
+    </div>
+    <div id="tStatus" class="dim">Loading watcher status…</div>`;
+}
+
+function statusHtml(st) {
+  const when = st.last_poll ? new Date(st.last_poll * 1000).toLocaleTimeString() : 'not yet';
+  return `<p>Watcher: <b style="color:${st.enabled ? 'var(--good)' : 'var(--bad)'}">${st.enabled ? 'On' : 'Off (no key/token)'}</b>
+      · ${st.boards.length} board(s) · last check ${esc(when)} · ${st.processed} completions processed since restart
+      ${st.last_error ? `<br><span class="msg err">Last error: ${esc(st.last_error)}</span>` : ''}</p>
+    <table><tr><th>Player</th><th>Trello user</th></tr>
+      ${st.links.map(l => `<tr><td>${esc(l.player)}</td><td>@${esc(l.username)}</td></tr>`).join('') || '<tr><td colspan="2" class="dim">No one linked yet</td></tr>'}
+    </table>
+    ${st.pending.length ? `<p>Waiting for these Trello users to link: ${st.pending.map(p => `@${esc(p.username)} (${p.count})`).join(', ')}</p>` : ''}`;
+}
+
+function memberOptions(mem, forPlayer) {
+  if (!mem || !mem.members || !mem.members.length) return '';
+  return '<option value="">Choose a Trello user…</option>' + mem.members.map(m => {
+    const label = `${m.fullName || m.username} (@${m.username})`;
+    const taken = m.linked_to && m.linked_to !== forPlayer;
+    return `<option value="${esc(m.id)}" ${taken ? 'disabled' : ''}>${esc(label)}${taken ? ' · linked to ' + esc(m.linked_to) : ''}</option>`;
+  }).join('');
+}
+
+function crewHtml(lk, crew, mem) {
+  const nx = crew.next;
+  const pct = nx ? Math.min(100, Math.round(crew.credits / nx.needed * 100)) : 100;
+  const link = !lk.enabled
+    ? '<p class="dim">Trello rewards aren’t switched on yet.</p>'
+    : lk.linked
+      ? `<p>Linked to Trello as <b>@${esc(lk.username)}</b>. Checklist items you complete in Trello earn rewards automatically.</p>
+         <button data-tlink="unlink">Unlink</button>`
+      : `<p>Link your Trello account to earn tokens when you check off checklist items. Rewards you earned before linking are saved and applied when you link.</p>
+         ${memberOptions(mem, me.name)
+           ? `<div class="adm"><select id="tMember" style="min-width:280px">${memberOptions(mem, me.name)}</select><button class="primary" data-tlink="link">Link Trello</button></div>
+              <p class="note">This list shows everyone on the watched Trello boards.</p>`
+           : `<p class="msg err">${esc((mem && mem.error) || 'Couldn’t load Trello users.')}</p>`}`;
+  return `
+    <h3>Your Trello account</h3>${link}
+    <h3>Crew goal</h3>
+    ${nx ? `<p>Next arena: <b>${esc(nx.name)}</b> · ${crew.credits} / ${nx.needed} Crew Credits</p>`
+         : `<p>Every arena is unlocked · ${crew.credits} Crew Credits</p>`}
+    <div style="height:12px;background:#0f1020;border:1px solid var(--line);border-radius:6px;overflow:hidden">
+      <div style="height:100%;width:${pct}%;background:var(--accent)"></div></div>
+    <p class="note">${crew.maps.map(m => `${m.unlocked ? '✅' : '🔒'} ${esc(m.name)} (${m.needed})`).join(' &nbsp; ')}</p>
+    <h3>Recent crew work</h3>
+    ${crew.feed.length ? `<div class="log">${crew.feed.map(f => `<div><span>${new Date(f.created * 1000).toLocaleString([], { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</span>
+      ${f.kind === 'map' ? `🗺️ <b>${esc(f.rewards)}</b>` : `✅ ${esc(f.item)} <span class="dim" style="min-width:0">· ${esc(f.card)}${f.player ? ' · ' + esc(f.player) : ''}</span>`}</div>`).join('')}</div>`
+      : '<p class="dim">Nothing yet. Completed checklist items will show up here.</p>'}`;
 }
 
 function render() {
@@ -235,6 +312,16 @@ function render() {
     }
   } else if (tab === 'admin') {
     body = adminHtml();
+    api('trello/members').then(mem => {
+      if ($('#aTrello')) $('#aTrello').innerHTML = memberOptions(mem, null) || `<option value="">${esc(mem.error || 'No Trello users found')}</option>`;
+    }).catch(() => {});
+    api('trello/status').then(st => { if (tab === 'admin' && $('#tStatus')) $('#tStatus').innerHTML = statusHtml(st); })
+      .catch(e => { if ($('#tStatus')) $('#tStatus').innerHTML = `<p class="msg err">${esc(e.message)}</p>`; });
+  } else if (tab === 'crew') {
+    body = '<div class="dim">Loading…</div>';
+    Promise.all([api('trello/link'), api('crew'), api('trello/members').catch(() => ({ members: [] }))]).then(([lk, crew, mem]) => {
+      if (tab === 'crew') $('#tabBody').innerHTML = crewHtml(lk, crew, mem);
+    }).catch(e => { $('#tabBody').innerHTML = `<p class="msg err">${esc(e.message)}</p>`; });
   } else {
     body = '<div class="dim">Loading…</div>';
     api('rewards').then(rows => {
@@ -252,6 +339,7 @@ function render() {
         <button data-tab="store" class="${tab === 'store' ? 'on' : ''}">Store</button>
         <button data-tab="inv" class="${tab === 'inv' ? 'on' : ''}">My Locker (${locker.inventory.length})</button>
         <button data-tab="log" class="${tab === 'log' ? 'on' : ''}">Reward Log</button>
+        <button data-tab="crew" class="${tab === 'crew' ? 'on' : ''}">Crew &amp; Trello</button>
         ${locker.is_admin ? `<button data-tab="admin" class="${tab === 'admin' ? 'on' : ''}">Admin</button>` : ''}
       </div>
       <div id="tabBody">${body}</div>
@@ -277,6 +365,17 @@ document.addEventListener('click', e => {
     if (confirm(`Buy ${it.name} for ${it.cost} ${CUR[it.currency]} tokens?`)) act('buy', { id: it.id }, `Bought ${it.name}. Find it under My Locker.`);
   }
   else if (t.dataset.equip) act('equip', { id: t.dataset.equip }, 'Equipped.');
+  else if (t.dataset.endm) {
+    if (confirm(`End match #${t.dataset.endm} with no winner?`)) act('admin/end_match', { match_id: +t.dataset.endm });
+  }
+  else if (t.dataset.delm) {
+    if (confirm(`Remove match #${t.dataset.delm} and all of its turns? This can’t be undone.`)) act('admin/delete_match', { match_id: +t.dataset.delm });
+  }
+  else if (t.dataset.tlink === 'link') {
+    if (!$('#tMember').value) { flash = { cls: 'err', text: 'Choose your Trello user first.' }; render(); }
+    else act('trello/link', { member_id: $('#tMember').value });
+  }
+  else if (t.dataset.tlink === 'unlink' && confirm('Unlink your Trello account?')) act('trello/unlink', {});
   else if (t.dataset.unequip) act('equip', { category: t.dataset.unequip }, 'Unequipped.');
   else if (t.dataset.admin) {
     const a = t.dataset.admin, player_id = +$('#aPlayer').value;
@@ -284,6 +383,11 @@ document.addEventListener('click', e => {
     if (a === 'unlock_all') act('admin/unlock_all', { player_id });
     else if (a === 'grant') act('admin/grant', { player_id, cosmetic_id: $('#aItem').value });
     else if (a === 'tokens') act('admin/tokens', { player_id, token_type: $('#aTok').value, amount: parseInt($('#aAmt').value, 10) || 0 });
+    else if (a === 'tfeed') act('trello/test_feed', { kind: 'check' });
+    else if (a === 'tmap') act('trello/test_feed', { kind: 'map' });
+    else if (a === 'tlink') {
+      if ($('#aTrello').value) act('trello/admin_link', { player_id, member_id: $('#aTrello').value });
+    }
     else if (a === 'reset' && confirm(`Reset ${name} to zero tokens and no cosmetics? This can’t be undone.`)) act('admin/reset', { player_id });
   }
 });

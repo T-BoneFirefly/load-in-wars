@@ -1,10 +1,11 @@
-"""Load-In Wars v4 - progression module (tokens, cosmetics, locker API).
+"""Load-In Wars v4 - progression module (tokens, cosmetics, locker API, admin, Trello hookup).
 
 Kept separate from server.py so gameplay code stays untouched.
 server.py calls:
   progression.seed(c)                          inside init_db()
   progression.handle(self, method, parts, c)   at the end of Handler.api()
 """
+import json
 import os
 import time
 
@@ -16,6 +17,7 @@ ADMINS = {n.strip().lower() for n in os.environ.get("LOADIN_ADMINS", "").split("
 
 def is_admin(row):
     return bool(row) and row["name"].lower() in ADMINS
+
 
 # (id, name, category, cost, currency)
 CATALOG = [
@@ -79,14 +81,17 @@ def rarity(cost):
 
 
 def seed(c):
-    """Load/refresh the cosmetic catalog. Safe to run on every startup."""
+    """Load/refresh the cosmetic catalog, add Trello tables, start the Trello watcher. Safe on every startup."""
     c.executemany(
         "INSERT OR REPLACE INTO cosmetics(id, name, category, cost, currency_type) VALUES(?,?,?,?,?)",
         CATALOG,
     )
+    import trello_watcher
+    trello_watcher.ensure_schema(c)
+    trello_watcher.start()
 
 
-# ---------------- helpers (also used later by the Trello watcher) ----------------
+# ---------------- helpers (also used by the Trello watcher) ----------------
 def get_tokens(c, pid):
     out = {t: 0 for t in TOKEN_TYPES}
     for r in c.execute("SELECT token_type, amount FROM player_tokens WHERE player_id=?", (pid,)):
@@ -131,6 +136,21 @@ def all_looks(c):
         look[r[1]] = r[2]
         if r[1] == "title":
             look["title_text"] = r[3]
+    return out
+
+
+def admin_matches(c):
+    """Every match, newest first, for the admin match controls."""
+    out = []
+    for m in c.execute("SELECT id, name, config, status, winner, current, created FROM matches ORDER BY id DESC").fetchall():
+        try:
+            roster = json.loads(m[2]).get("roster", [])
+        except Exception:
+            roster = []
+        names = {p["id"]: p["name"] for p in roster}
+        turns = c.execute("SELECT COUNT(*) FROM turns WHERE match_id=?", (m[0],)).fetchone()[0]
+        out.append({"id": m[0], "name": m[1], "status": m[3], "winner": m[4], "turns": turns,
+                    "current": names.get(m[5]), "players": [p["name"] for p in roster], "created": m[6]})
     return out
 
 
@@ -220,6 +240,13 @@ def handle(handler, method, parts, c):
                 raise ValueError("Unknown player")
             return row
 
+        def target_match():
+            mid = int(b.get("match_id") or 0)
+            row = c.execute("SELECT id, name, status FROM matches WHERE id=?", (mid,)).fetchone()
+            if not row:
+                raise ValueError("Unknown match")
+            return row
+
         def grant(pid, cid):
             c.execute("INSERT OR IGNORE INTO player_inventory(player_id, cosmetic_id, equipped, unlocked_at) "
                       "VALUES(?,?,0,?)", (pid, cid, time.time()))
@@ -232,7 +259,23 @@ def handle(handler, method, parts, c):
                     players.append({"id": r[0], "name": r[1], "tokens": get_tokens(c, r[0]), "owned": n})
                 items = [{"id": r[0], "name": r[1], "category": r[2], "currency": r[3]}
                          for r in c.execute("SELECT id, name, category, currency_type FROM cosmetics ORDER BY category, name")]
-                return {"ok": True, "players": players, "items": items, "token_types": list(TOKEN_TYPES)}
+                return {"ok": True, "players": players, "items": items, "token_types": list(TOKEN_TYPES),
+                        "matches": admin_matches(c)}
+
+            if method == "POST" and sub == "end_match":
+                m = target_match()
+                if m["status"] != "active":
+                    return {"ok": False, "error": f"Match #{m['id']} is already over"}
+                # Same result as a draw: no winner, nobody's turn.
+                c.execute("UPDATE matches SET status='over', winner=-1, current=NULL WHERE id=?", (m["id"],))
+                return {"ok": True, "message": f"Ended match #{m['id']} ({m['name']}) with no winner"}
+
+            if method == "POST" and sub == "delete_match":
+                m = target_match()
+                c.execute("DELETE FROM turns WHERE match_id=?", (m["id"],))
+                c.execute("DELETE FROM notes WHERE match_id=?", (m["id"],))
+                c.execute("DELETE FROM matches WHERE id=?", (m["id"],))
+                return {"ok": True, "message": f"Removed match #{m['id']} ({m['name']}) and its turn history"}
 
             if method == "POST" and sub == "unlock_all":
                 t = target()
@@ -273,4 +316,6 @@ def handle(handler, method, parts, c):
             return {"ok": False, "error": str(e)}
         return {"ok": False, "error": "Unknown admin action"}
 
-    return None
+    # Trello linking, crew progress, watcher status
+    import trello_watcher
+    return trello_watcher.handle(handler, method, parts, c)
