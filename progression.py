@@ -78,7 +78,7 @@ def seed(c):
     )
 
 
-# ---------------- helpers (used later by the Trello watcher) ----------------
+# ---------------- helpers (also used later by the Trello watcher) ----------------
 def get_tokens(c, pid):
     out = {t: 0 for t in TOKEN_TYPES}
     for r in c.execute("SELECT token_type, amount FROM player_tokens WHERE player_id=?", (pid,)):
@@ -109,6 +109,10 @@ def get_inventory(c, pid):
              "rarity": rarity(r[5]), "currency": r[6]} for r in rows]
 
 
+def equipped_map(c, pid):
+    return {i["category"]: i["id"] for i in get_inventory(c, pid) if i["equipped"]}
+
+
 # ---------------- API ----------------
 def handle(handler, method, parts, c):
     """Return a JSON-able result for progression routes, or None if the route isn't ours."""
@@ -116,11 +120,10 @@ def handle(handler, method, parts, c):
 
     if method == "GET" and p0 == "locker":
         me = handler.me(c)
-        inv = get_inventory(c, me["id"])
         return {"player": {"id": me["id"], "name": me["name"]},
                 "tokens": get_tokens(c, me["id"]),
-                "inventory": inv,
-                "equipped": {i["category"]: i["id"] for i in inv if i["equipped"]}}
+                "inventory": get_inventory(c, me["id"]),
+                "equipped": equipped_map(c, me["id"])}
 
     if method == "GET" and p0 == "store":
         me = handler.me(c)
@@ -138,5 +141,43 @@ def handle(handler, method, parts, c):
         rows = c.execute("SELECT description, created FROM reward_log WHERE player_id=? ORDER BY created DESC LIMIT 50",
                          (me["id"],)).fetchall()
         return [{"description": r[0], "created": r[1]} for r in rows]
+
+    if method == "POST" and p0 == "buy":
+        # body: {"id": "<cosmetic id>"}
+        me = handler.me(c)
+        item_id = str(handler.body().get("id", ""))
+        item = c.execute("SELECT id, name, cost, currency_type FROM cosmetics WHERE id=?", (item_id,)).fetchone()
+        if not item:
+            return {"ok": False, "error": "Unknown item"}
+        if c.execute("SELECT 1 FROM player_inventory WHERE player_id=? AND cosmetic_id=?", (me["id"], item_id)).fetchone():
+            return {"ok": False, "error": "You already own this"}
+        cost, cur = item[2], item[3]
+        if get_tokens(c, me["id"]).get(cur, 0) < cost:
+            return {"ok": False, "error": f"Not enough {cur.title()} tokens"}
+        add_tokens(c, me["id"], cur, -cost)
+        c.execute("INSERT INTO player_inventory(player_id, cosmetic_id, equipped, unlocked_at) VALUES(?,?,0,?)",
+                  (me["id"], item_id, time.time()))
+        log_reward(c, me["id"], f"Bought {item[1]} (-{cost} {cur.title()})")
+        return {"ok": True, "tokens": get_tokens(c, me["id"])}
+
+    if method == "POST" and p0 == "equip":
+        # body: {"id": "<cosmetic id>"} to equip, or {"category": "hat"} to empty that slot
+        me = handler.me(c)
+        b = handler.body()
+        item_id = b.get("id")
+        if item_id:
+            row = c.execute("SELECT k.category FROM player_inventory i JOIN cosmetics k ON k.id = i.cosmetic_id "
+                            "WHERE i.player_id=? AND i.cosmetic_id=?", (me["id"], item_id)).fetchone()
+            if not row:
+                return {"ok": False, "error": "You don't own this"}
+            category = row[0]
+        else:
+            category = str(b.get("category", ""))
+        # one item per slot: clear the slot, then equip the chosen item
+        c.execute("UPDATE player_inventory SET equipped=0 WHERE player_id=? AND cosmetic_id IN "
+                  "(SELECT id FROM cosmetics WHERE category=?)", (me["id"], category))
+        if item_id:
+            c.execute("UPDATE player_inventory SET equipped=1 WHERE player_id=? AND cosmetic_id=?", (me["id"], item_id))
+        return {"ok": True, "equipped": equipped_map(c, me["id"])}
 
     return None
