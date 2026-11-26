@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Load-In Wars · Locker</title>
+<style>
+  :root { --bg:#0e0f1a; --panel:#181a2b; --line:#2b2e48; --text:#e8e9f3; --dim:#9195b5; --accent:#ffb400; --good:#2ecc71; --bad:#e74c3c; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.4 system-ui, Segoe UI, sans-serif; }
+  header { display:flex; align-items:center; gap:16px; padding:10px 18px; background:#090a12; border-bottom:2px solid var(--accent); flex-wrap:wrap; }
+  header h1 { margin:0; font-size:22px; letter-spacing:3px; font-weight:900; }
+  header h1 span { color:var(--accent); }
+  header a { color:var(--accent); text-decoration:none; }
+  header .who { margin-left:auto; color:var(--dim); }
+  main { padding:16px 18px; max-width:1200px; margin:0 auto; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px 16px; margin-bottom:14px; }
+  h2 { margin:0 0 10px; font-size:16px; text-transform:uppercase; letter-spacing:1px; color:var(--accent); }
+  h3 { margin:14px 0 8px; font-size:13px; text-transform:uppercase; letter-spacing:1px; color:var(--dim); }
+  button { background:#2a2d4a; color:var(--text); border:1px solid #3b3f66; border-radius:6px; padding:6px 12px; font:inherit; cursor:pointer; }
+  button:hover:not(:disabled) { border-color:var(--accent); }
+  button:disabled { opacity:.4; cursor:default; }
+  button.primary { background:var(--accent); color:#111; border:none; font-weight:700; }
+  .tokens { display:flex; gap:12px; flex-wrap:wrap; }
+  .tok { background:#0f1020; border:1px solid var(--line); border-radius:10px; padding:10px 16px; min-width:130px; }
+  .tok b { font-size:24px; display:block; }
+  .tok small { color:var(--dim); text-transform:uppercase; letter-spacing:1px; }
+  .tabs { display:flex; gap:6px; margin-bottom:12px; flex-wrap:wrap; }
+  .tabs button.on { background:var(--accent); color:#111; border-color:var(--accent); font-weight:700; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:10px; }
+  .item { background:#0f1020; border:1px solid var(--line); border-radius:8px; padding:10px 12px; display:flex; flex-direction:column; gap:6px; }
+  .item.owned { border-color:#3b3f66; }
+  .item.eq { border-color:var(--good); box-shadow:0 0 0 1px var(--good) inset; }
+  .item .name { font-weight:700; }
+  .item .meta { display:flex; gap:6px; flex-wrap:wrap; font-size:11px; }
+  .pill { padding:1px 8px; border-radius:20px; background:#2a2d4a; text-transform:uppercase; letter-spacing:.5px; }
+  .r-Common { background:#3a3d55; } .r-Uncommon { background:#1f6f43; } .r-Rare { background:#1f4f9a; }
+  .r-Epic { background:#6a2b9a; } .r-Legendary { background:#b07a00; color:#111; }
+  .item .row { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:auto; }
+  .dim { color:var(--dim); }
+  .msg { min-height:1.4em; margin:6px 0 0; }
+  .msg.ok { color:var(--good); } .msg.err { color:var(--bad); }
+  .log div { padding:6px 0; border-bottom:1px solid var(--line); display:flex; gap:12px; }
+  .log span { color:var(--dim); white-space:nowrap; min-width:120px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>LOAD-IN <span>WARS</span></h1>
+  <a href="/">← Matches</a>
+  <div class="who" id="who"></div>
+</header>
+<main id="main"><div class="card dim">Loading…</div></main>
+
+<script>
+(() => {
+'use strict';
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+const me = JSON.parse(localStorage.getItem('loadin_me') || 'null');
+const CUR = { universal: 'Universal', hockey: 'Hockey', concert: 'Concert' };
+const CAT = { hat: 'Headwear', eyes: 'Eyes', accessory: 'Accessories', title: 'Titles', trail: 'Projectile Trails', emote: 'Celebrations' };
+let tab = 'store', store = null, locker = null, flash = null;
+
+if (!me) {
+  $('#main').innerHTML = '<div class="card">Sign in on the <a href="/" style="color:var(--accent)">main page</a> first, then come back to the Locker.</div>';
+  return;
+}
+$('#who').innerHTML = `Signed in as <b>${esc(me.name)}</b>`;
+
+async function api(path, body) {
+  const r = await fetch('/api/' + path, {
+    method: body ? 'POST' : 'GET',
+    headers: { 'Content-Type': 'application/json', 'X-Key': me.key },
+    body: body ? JSON.stringify(body) : undefined
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+
+async function load() {
+  try {
+    [store, locker] = await Promise.all([api('store'), api('locker')]);
+    render();
+  } catch (e) {
+    $('#main').innerHTML = `<div class="card msg err">${esc(e.message)}</div>`;
+  }
+}
+
+function tokensHtml() {
+  return `<div class="tokens">${Object.keys(CUR).map(k =>
+    `<div class="tok"><small>${CUR[k]} Tokens</small><b>${store.tokens[k] || 0}</b></div>`).join('')}</div>`;
+}
+
+function itemHtml(it, mode) {
+  const eq = locker.equipped[it.category] === it.id;
+  let action;
+  if (mode === 'store') {
+    action = it.owned ? '<span class="dim">Owned</span>'
+      : `<button class="primary" data-buy="${it.id}" ${it.affordable ? '' : 'disabled'}>Buy · ${it.cost}</button>`;
+  } else {
+    action = eq ? `<button data-unequip="${it.category}">Unequip</button>`
+                : `<button class="primary" data-equip="${it.id}">Equip</button>`;
+  }
+  const price = mode === 'store' ? `<span class="pill">${it.cost} ${CUR[it.currency]}</span>` : `<span class="pill">${CUR[it.currency]}</span>`;
+  return `<div class="item ${it.owned || mode === 'inv' ? 'owned' : ''} ${eq ? 'eq' : ''}">
+    <div class="name">${esc(it.name)}</div>
+    <div class="meta"><span class="pill r-${it.rarity}">${it.rarity}</span>${price}${eq ? '<span class="pill" style="background:var(--good);color:#111">Equipped</span>' : ''}</div>
+    <div class="row">${action}</div>
+  </div>`;
+}
+
+function render() {
+  let body = '';
+  if (tab === 'store') {
+    for (const cur of Object.keys(CUR)) {
+      const items = store.items.filter(i => i.currency === cur);
+      if (!items.length) continue;
+      body += `<h3>${CUR[cur]} Store</h3><div class="grid">${items.map(i => itemHtml(i, 'store')).join('')}</div>`;
+    }
+  } else if (tab === 'inv') {
+    if (!locker.inventory.length) body = '<p class="dim">You don’t own any cosmetics yet. Earn tokens by completing checklist items, then visit the Store.</p>';
+    for (const cat of Object.keys(CAT)) {
+      const items = locker.inventory.filter(i => i.category === cat);
+      if (!items.length) continue;
+      body += `<h3>${CAT[cat]}</h3><div class="grid">${items.map(i => itemHtml(i, 'inv')).join('')}</div>`;
+    }
+  } else {
+    body = '<div class="dim">Loading…</div>';
+    api('rewards').then(rows => {
+      if (tab !== 'log') return;
+      $('#tabBody').innerHTML = rows.length
+        ? `<div class="log">${rows.map(r => `<div><span>${new Date(r.created * 1000).toLocaleString([], { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</span>${esc(r.description)}</div>`).join('')}</div>`
+        : '<p class="dim">No rewards yet.</p>';
+    }).catch(e => { $('#tabBody').innerHTML = `<p class="msg err">${esc(e.message)}</p>`; });
+  }
+  $('#main').innerHTML = `
+    <div class="card"><h2>My Tokens</h2>${tokensHtml()}<p class="msg ${flash ? flash.cls : ''}" id="msg">${flash ? esc(flash.text) : ''}</p></div>
+    <div class="card">
+      <div class="tabs">
+        <button data-tab="store" class="${tab === 'store' ? 'on' : ''}">Store</button>
+        <button data-tab="inv" class="${tab === 'inv' ? 'on' : ''}">My Locker (${locker.inventory.length})</button>
+        <button data-tab="log" class="${tab === 'log' ? 'on' : ''}">Reward Log</button>
+      </div>
+      <div id="tabBody">${body}</div>
+    </div>`;
+  flash = null;
+}
+
+async function act(path, body, okText) {
+  try {
+    const r = await api(path, body);
+    flash = r.ok ? { cls: 'ok', text: okText } : { cls: 'err', text: r.error || 'Something went wrong' };
+  } catch (e) { flash = { cls: 'err', text: e.message }; }
+  await load();
+}
+
+document.addEventListener('click', e => {
+  const t = e.target.closest('button'); if (!t) return;
+  if (t.dataset.tab) { tab = t.dataset.tab; render(); }
+  else if (t.dataset.buy) {
+    const it = store.items.find(i => i.id === t.dataset.buy);
+    if (confirm(`Buy ${it.name} for ${it.cost} ${CUR[it.currency]} tokens?`)) act('buy', { id: it.id }, `Bought ${it.name}. Find it under My Locker.`);
+  }
+  else if (t.dataset.equip) act('equip', { id: t.dataset.equip }, 'Equipped.');
+  else if (t.dataset.unequip) act('equip', { category: t.dataset.unequip }, 'Unequipped.');
+});
+
+load();
+})();
+</script>
+</body>
+</html>
