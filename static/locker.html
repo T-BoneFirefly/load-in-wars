@@ -30,10 +30,11 @@
   .tok small { color:var(--dim); text-transform:uppercase; letter-spacing:1px; }
   .tabs { display:flex; gap:6px; margin-bottom:12px; flex-wrap:wrap; }
   .tabs button.on { background:var(--accent); color:#111; border-color:var(--accent); font-weight:700; }
-  .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:10px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(230px, 1fr)); gap:10px; }
   .item { background:#0f1020; border:1px solid var(--line); border-radius:8px; padding:10px 12px; display:flex; flex-direction:column; gap:6px; }
   .item.owned { border-color:#3b3f66; }
   .item.eq { border-color:var(--good); box-shadow:0 0 0 1px var(--good) inset; }
+  .item canvas { width:100%; aspect-ratio:2 / 1; border-radius:6px; display:block; background:#14162a; }
   .item .name { font-weight:700; }
   .item .meta { display:flex; gap:6px; flex-wrap:wrap; font-size:11px; }
   .pill { padding:1px 8px; border-radius:20px; background:#2a2d4a; text-transform:uppercase; letter-spacing:.5px; }
@@ -41,6 +42,7 @@
   .r-Epic { background:#6a2b9a; } .r-Legendary { background:#b07a00; color:#111; }
   .item .row { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:auto; }
   .dim { color:var(--dim); }
+  .note { font-size:11px; color:var(--dim); }
   .msg { min-height:1.4em; margin:6px 0 0; }
   .msg.ok { color:var(--good); } .msg.err { color:var(--bad); }
   .log div { padding:6px 0; border-bottom:1px solid var(--line); display:flex; gap:12px; }
@@ -59,6 +61,8 @@
 </header>
 <main id="main"><div class="card dim">Loading…</div></main>
 
+<script src="core.js"></script>
+<script src="render.js"></script>
 <script>
 (() => {
 'use strict';
@@ -113,12 +117,77 @@ function itemHtml(it, mode) {
                 : `<button class="primary" data-equip="${it.id}">Equip</button>`;
   }
   const price = mode === 'store' ? `<span class="pill">${it.cost} ${CUR[it.currency]}</span>` : `<span class="pill">${CUR[it.currency]}</span>`;
+  const note = it.category === 'emote' ? '<div class="note">Plays in matches in an upcoming update.</div>' : '';
   return `<div class="item ${it.owned || mode === 'inv' ? 'owned' : ''} ${eq ? 'eq' : ''}">
+    <canvas data-pv="${it.id}" width="${PV_W}" height="${PV_H}" title="Preview on your worm"></canvas>
     <div class="name">${esc(it.name)}</div>
     <div class="meta"><span class="pill r-${it.rarity}">${it.rarity}</span>${price}${eq ? '<span class="pill" style="background:var(--good);color:#111">Equipped</span>' : ''}</div>
+    ${note}
     <div class="row">${action}</div>
   </div>`;
 }
+
+// ---------- live previews: the item on your worm, combined with what you already have equipped ----------
+const PV_W = 240, PV_H = 120, PV_S = 3.6, BOX = { w: PV_W / PV_S, h: PV_H / PV_S };
+const FEET = BOX.h - 8;
+let pvs = [], pvLast = 0;
+const R = window.LoadInRender;
+
+function setupPreviews() {
+  if (!R || !R.paintWorm) return;
+  const byId = {}; store.items.forEach(i => { byId[i.id] = i; });
+  pvs = [...document.querySelectorAll('canvas[data-pv]')].map(cv => {
+    const it = byId[cv.dataset.pv]; if (!it) return null;
+    const look = {};   // only the advertised item, on a plain worm
+    look[it.category] = it.id;
+    if (it.category === 'title') look.title_text = it.name;
+    const x = it.category === 'trail' ? 10 : BOX.w / 2;
+    return { cv, ctx: cv.getContext('2d'), it, look, t0: Math.random() * 3000,
+             worm: { id: -1, name: me.name, team: 1, x, y: FEET - 7, hp: 100, alive: true, face: 1, hideName: true }, p: null, lastT: -1 };
+  }).filter(Boolean);
+}
+function drawShirt(c, p) {
+  c.save(); c.translate(p.x, p.y); c.rotate(Math.atan2(p.vy, p.vx));
+  c.fillStyle = '#fff'; c.fillRect(-4, -2, 8, 4); c.fillStyle = '#e74c3c'; c.fillRect(-0.7, -2, 1.4, 4); c.restore();
+}
+function drawPreview(pv, now) {
+  const c = pv.ctx, it = pv.it;
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  const g = c.createLinearGradient(0, 0, 0, PV_H); g.addColorStop(0, '#0b0c18'); g.addColorStop(1, '#1b1630');
+  c.fillStyle = g; c.fillRect(0, 0, PV_W, PV_H);
+  c.setTransform(PV_S, 0, 0, PV_S, 0, 0);
+  c.fillStyle = '#3a3d4f'; c.fillRect(0, FEET, BOX.w, BOX.h - FEET);
+  c.fillStyle = '#aab0c0'; c.fillRect(0, FEET, BOX.w, 0.8);
+  const w = Object.assign({}, pv.worm);
+  if (it.category === 'emote') {
+    const t = Math.floor((now + pv.t0) / 33) % 120;
+    R.celebrate(c, w, pv.look, it.id, t, now, BOX);
+    return;
+  }
+  R.paintWorm(c, w, pv.look, now, false);
+  if (it.category === 'trail') {                      // lob a T-shirt across the frame
+    const per = 60, t = Math.floor((now + pv.t0) / 33) % per;
+    if (t < pv.lastT || !pv.p) pv.p = { w: 'tshirt', owner: -1, x: 0, y: 0, vx: 1, vy: 0 };
+    pv.lastT = t;
+    const k = t / per, x0 = w.x + 6, x1 = BOX.w - 4, peak = 13;
+    const p = pv.p, nx = x0 + (x1 - x0) * k, ny = (w.y - 4) - 4 * peak * k * (1 - k) + 10 * k * k;
+    p.vx = nx - p.x || 1; p.vy = ny - p.y; p.x = nx; p.y = ny;
+    R.paintTrail(c, p, now, it.id);
+    drawShirt(c, p);
+  }
+}
+function pvFrame(now) {
+  requestAnimationFrame(pvFrame);
+  if (now - pvLast < 33) return;           // ~30 fps is plenty for previews
+  pvLast = now;
+  for (const pv of pvs) {
+    if (!pv.cv.isConnected) continue;
+    const r = pv.cv.getBoundingClientRect();
+    if (r.bottom < 0 || r.top > innerHeight) continue;   // only animate what's on screen
+    drawPreview(pv, now);
+  }
+}
+requestAnimationFrame(pvFrame);
 
 function adminHtml() {
   const opts = admin.players.map(p => `<option value="${p.id}" ${p.id === me.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
@@ -151,6 +220,7 @@ function render() {
   if (tab === 'admin' && !locker.is_admin) tab = 'store';
   let body = '';
   if (tab === 'store') {
+    body = '<p class="dim" style="margin-top:0">Previews show each item on its own, on a plain worm.</p>';
     for (const cur of Object.keys(CUR)) {
       const items = store.items.filter(i => i.currency === cur);
       if (!items.length) continue;
@@ -188,6 +258,7 @@ function render() {
     </div>`;
   if (keepPlayer && $('#aPlayer')) $('#aPlayer').value = keepPlayer;
   flash = null;
+  setupPreviews();
 }
 
 async function act(path, body, okText) {
