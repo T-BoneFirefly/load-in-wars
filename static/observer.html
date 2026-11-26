@@ -12,6 +12,7 @@
     match=auto | <id>   auto = follow the most recently active match (default)
     replay=90           seconds idle before an instant replay of the last play (0 = off)
     poll=10             seconds between checks for new turns
+    side=15             seconds each side panel page (Crews / Today's Work pages) stays up
 -->
 <style>
   html, body { margin:0; height:100%; background:#000; overflow:hidden; }
@@ -30,10 +31,29 @@
   .upnext small { display:block; font-size:18px; font-weight:700; letter-spacing:2px; opacity:.7; }
   .upnext b { font-size:34px; }
   .upnext .t { font-size:20px; }
+
   #stage { position:absolute; left:40px; top:150px; width:1400px; height:640px; border-radius:16px; overflow:hidden;
            box-shadow:0 0 0 3px #2b2e48, 0 20px 60px rgba(0,0,0,.6); }
   #cv { width:1400px; height:640px; display:block; }
-  #side { position:absolute; left:1480px; right:40px; top:150px; height:640px; display:flex; flex-direction:column; gap:14px; overflow:hidden; }
+  #lower { position:absolute; z-index:5; left:50%; bottom:28px; transform:translateX(-50%); background:rgba(8,8,16,.88); border:2px solid #ffb400;
+           border-radius:40px; padding:10px 30px; font-size:30px; font-weight:700; white-space:nowrap; display:none; }
+  #lower .tag { color:#ffb400; margin-right:12px; letter-spacing:2px; font-size:22px; }
+  #work { position:absolute; z-index:5; left:50%; top:22px; transform:translate(-50%, calc(-100% - 40px)); transition:transform .5s ease;
+          background:rgba(6,20,12,.92); border:2px solid #2ecc71; border-radius:18px; padding:12px 28px; max-width:1300px;
+          box-shadow:0 10px 30px rgba(0,0,0,.5); }
+  #work.show { transform:translate(-50%, 0); }
+  #work .l1 { font-size:30px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #work .l2 { font-size:22px; color:#a8e6bf; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:2px; }
+  #work .tag { color:#2ecc71; margin-right:12px; letter-spacing:2px; font-size:22px; }
+  #overlay { position:absolute; inset:0; display:none; align-items:center; justify-content:center; flex-direction:column;
+             background:rgba(5,5,12,.82); text-align:center; }
+  #overlay h1 { font-size:96px; margin:0; letter-spacing:6px; }
+  #overlay p { font-size:34px; color:#c9cbe0; margin:16px 0 0; }
+
+  #side { position:absolute; left:1480px; right:40px; top:150px; height:640px; display:flex; flex-direction:column; gap:12px; overflow:hidden; }
+  #sideHead { white-space:nowrap; font-size:22px; font-weight:800; letter-spacing:3px; color:#ffb400; display:flex; justify-content:space-between; align-items:baseline; }
+  #sideHead span { font-size:18px; color:#9195b5; letter-spacing:1px; font-weight:600; }
+  #sideBody { display:flex; flex-direction:column; gap:12px; overflow:hidden; }
   .team { background:#141627; border-radius:12px; padding:12px 16px; border-left:8px solid; }
   .team.out { opacity:.35; }
   .team h3 { margin:0 0 6px; font-size:24px; letter-spacing:2px; text-transform:uppercase; }
@@ -42,19 +62,44 @@
   .mem .bar div { height:100%; }
   .mem.dead { opacity:.4; text-decoration:line-through; }
   .mem .hp { text-align:right; color:#9195b5; }
-  #ticker { position:absolute; left:40px; right:40px; top:820px; height:200px; display:grid; grid-template-columns:1fr 1fr; gap:14px 40px; align-content:start; }
-  .play { font-size:26px; padding:10px 18px; background:#141627; border-radius:10px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .wc { background:#141627; border-radius:12px; padding:10px 14px; border-left:8px solid #ffb400; }
+  .wc .wn { font-size:21px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .wc .wr { display:grid; grid-template-columns: 92px 1fr 110px; gap:10px; align-items:center; margin-top:6px; font-size:18px; }
+  .wc .wt { color:#9195b5; }
+  .wc .wb { height:10px; background:#0b0c16; border-radius:5px; overflow:hidden; }
+  .wc .wb div { height:100%; background:#2ecc71; }
+  .wc .wd { text-align:right; color:#c9cbe0; }
+  .wc .done { color:#2ecc71; font-weight:700; }
+  .empty { font-size:22px; color:#6d7196; margin:6px 0; }
+  .dots { display:flex; gap:8px; justify-content:center; margin-top:4px; }
+  .dots i { width:10px; height:10px; border-radius:50%; background:#2b2e48; display:block; }
+  .dots i.on { background:#ffb400; }
+
+  #ticker { position:absolute; left:40px; right:40px; top:812px; height:196px; display:grid; grid-template-columns:1fr 1fr; gap:0 40px; }
+  .col h4 { margin:0 0 8px; font-size:18px; letter-spacing:3px; color:#9195b5; }
+  .col h4.w { color:#2ecc71; }
+  .play { font-size:24px; padding:8px 18px; background:#141627; border-radius:10px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-bottom:8px; }
   .play .n { color:#9195b5; margin-right:10px; }
   .play.fresh { box-shadow: 0 0 0 2px #ffb400 inset; }
-  #lower { position:absolute; left:50%; bottom:28px; transform:translateX(-50%); background:rgba(8,8,16,.88); border:2px solid #ffb400;
-           border-radius:40px; padding:10px 30px; font-size:30px; font-weight:700; white-space:nowrap; display:none; }
-  #lower .tag { color:#ffb400; margin-right:12px; letter-spacing:2px; font-size:22px; }
-  #overlay { position:absolute; inset:0; display:none; align-items:center; justify-content:center; flex-direction:column;
-             background:rgba(5,5,12,.82); text-align:center; }
-  #overlay h1 { font-size:110px; margin:0; letter-spacing:6px; }
-  #overlay p { font-size:36px; color:#c9cbe0; margin:16px 0 0; }
-  #foot { position:absolute; right:40px; bottom:16px; font-size:20px; color:#6d7196; }
-  #status { position:absolute; left:40px; bottom:16px; font-size:18px; color:#6d7196; }
+  .play.wfresh { box-shadow: 0 0 0 2px #2ecc71 inset; }
+  .play .ok { color:#2ecc71; font-weight:800; margin-right:8px; }
+  .play .star { color:#ffb400; font-weight:800; margin-right:8px; }
+  .play .c { color:#9195b5; }
+
+  #bottom { position:absolute; left:40px; right:40px; bottom:14px; height:44px; display:flex; align-items:center; gap:22px; }
+  #goal { flex:1; display:flex; align-items:center; gap:16px; font-size:22px; min-width:0; }
+  #goal .lab { color:#9195b5; letter-spacing:2px; font-size:18px; white-space:nowrap; }
+  #goal b { white-space:nowrap; }
+  #goal .bar { flex:1; max-width:700px; height:14px; background:#141627; border:1px solid #2b2e48; border-radius:7px; overflow:hidden; }
+  #goal .bar div { height:100%; background:linear-gradient(90deg, #ffb400, #ffd77a); transition:width 1s ease; }
+  #goal .num { color:#c9cbe0; white-space:nowrap; }
+  #foot { font-size:20px; color:#6d7196; white-space:nowrap; }
+
+  #takeover { position:absolute; inset:0; z-index:10; display:none; align-items:center; justify-content:center; flex-direction:column; text-align:center;
+              background:radial-gradient(ellipse at 50% 40%, rgba(60,40,0,.95) 0%, rgba(5,5,12,.97) 70%); }
+  #takeover small { font-size:34px; letter-spacing:10px; color:#ffb400; font-weight:800; }
+  #takeover h1 { font-size:150px; margin:10px 0; letter-spacing:4px; text-shadow:0 0 40px rgba(255,180,0,.5); }
+  #takeover p { font-size:36px; color:#c9cbe0; margin:0; }
 </style>
 </head>
 <body>
@@ -65,12 +110,19 @@
     <div class="wind" id="wind"></div>
     <div class="upnext" id="upnext" style="display:none"></div>
   </div>
-  <div id="stage"><canvas id="cv" width="1400" height="640"></canvas><div id="lower"></div></div>
-  <div id="side"></div>
-  <div id="ticker"></div>
-  <div id="overlay"></div>
-  <div id="status"></div>
-  <div id="foot"></div>
+  <div id="stage">
+    <canvas id="cv" width="1400" height="640"></canvas>
+    <div id="lower"></div>
+    <div id="work"></div>
+    <div id="overlay"></div>
+  </div>
+  <div id="side"><div id="sideHead"></div><div id="sideBody"></div></div>
+  <div id="ticker">
+    <div class="col"><h4>GAME</h4><div id="tGame"></div></div>
+    <div class="col"><h4 class="w">CREW WORK</h4><div id="tWork"></div></div>
+  </div>
+  <div id="bottom"><div id="goal"></div><div id="foot"></div></div>
+  <div id="takeover"></div>
 </div>
 
 <script>
@@ -81,8 +133,10 @@ var SERVER = '';
   'use strict';
   var qs = new URLSearchParams(location.search);
   var server = (qs.get('server') || SERVER || (location.protocol.indexOf('http') === 0 ? location.origin : '')).replace(/\/+$/, '');
-  var CFG = { match: qs.get('match') || 'auto', replayEvery: +(qs.get('replay') || 90) * 1000, poll: Math.max(3, +(qs.get('poll') || 10)) * 1000 };
+  var CFG = { match: qs.get('match') || 'auto', replayEvery: +(qs.get('replay') || 90) * 1000,
+              poll: Math.max(3, +(qs.get('poll') || 10)) * 1000, side: Math.max(5, +(qs.get('side') || 15)) * 1000 };
   var VW = 1400, VH = 640;
+  var CARDS_PER_PAGE = 6;   // what fits in the side panel without cutting anything off
   var $ = function (s) { return document.querySelector(s); };
 
   function fit() {
@@ -94,7 +148,8 @@ var SERVER = '';
   window.addEventListener('resize', fit); fit();
 
   if (!server) { $('#mName').textContent = 'Set the server address (SERVER or ?server=)'; return; }
-  $('#foot').textContent = 'Play at ' + server.replace(/^https?:\/\//, '');
+  var playAt = 'Play at ' + server.replace(/^https?:\/\//, '');
+  $('#foot').textContent = playAt;
 
   function load(src, cb) {
     var s = document.createElement('script'); s.src = server + '/' + src + '?v=' + Date.now();
@@ -111,8 +166,11 @@ var SERVER = '';
     var cam = { x: L.W / 2, y: L.H / 2, z: FIT };
     var O = { match: null, st: null, applied: 0, queue: [], runner: null, replaying: null, prevHp: null,
               lastPre: null, lastTurn: null, post: null, instant: false, lastActivity: Date.now(), plays: [], loadedAt: 0, hold: 0 };
+    // work side of the observer
+    var Wk = { crew: null, feed: [], seen: null, queue: [], showing: false, cards: [], cardsOk: false };
+    var sideIdx = 0;   // position in the side-panel rotation (see sidePages)
 
-    function esc(s) { return String(s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+    function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
     function rosterOf(id) { return O.match.config.roster.find(function (p) { return p.id === id; }) || { name: '?', team: 0 }; }
     function wormOf(id) { return O.st.worms.find(function (w) { return w.id === id; }); }
     function hpSnap() { var o = {}; O.st.worms.forEach(function (w) { o[w.id] = { hp: w.hp, alive: w.alive, taped: w.taped }; }); return o; }
@@ -176,13 +234,13 @@ var SERVER = '';
       renderAll();
     }
 
-    // ---- networking ----
+    // ---- game networking ----
     function poll() {
       fetch(server + '/api/observe/' + encodeURIComponent(CFG.match), { cache: 'no-store' })
         .then(function (r) { return r.json(); })
         .then(function (m) {
-          $('#status').textContent = '';
-          if (!m.id || (m.config.v || 1) < 3) { idleScreen(); return; }
+          setStatus('');
+          if (!m || !m.id || (m.config.v || 1) < 3) { idleScreen(); return; }
           if (!O.match || O.match.id !== m.id) return boot(m);
           O.match = m; O.loadedAt = Date.now() / 1000;
           for (var i = O.applied; i < m.turns.length; i++) {
@@ -191,7 +249,7 @@ var SERVER = '';
           }
           renderAll();
         })
-        .catch(function () { $('#status').textContent = 'Reconnecting to ' + server + '…'; });
+        .catch(function () { setStatus('Reconnecting to ' + server + '…'); });
     }
     function boot(m) {
       O.match = m; O.loadedAt = Date.now() / 1000;
@@ -204,12 +262,62 @@ var SERVER = '';
       renderAll();
     }
     function idleScreen() {
-      O.match = null;
+      O.match = null; O.st = null; O.plays = []; O.runner = null; O.replaying = null; O.queue = [];
       var ov = $('#overlay');
       ov.style.display = 'flex';
-      ov.innerHTML = '<h1>LOAD-IN <span style="color:#ffb400">WARS</span></h1><p>No matches yet. Start one at <b>' + esc(server.replace(/^https?:\/\//, '')) + '</b></p>';
-      $('#mName').textContent = 'Standing by'; $('#mSub').textContent = ''; $('#wind').innerHTML = ''; $('#upnext').style.display = 'none';
-      $('#side').innerHTML = ''; $('#ticker').innerHTML = '';
+      ov.innerHTML = '<h1>LOAD-IN <span style="color:#ffb400">WARS</span></h1><p>No match right now. Start one at <b>' + esc(server.replace(/^https?:\/\//, '')) + '</b></p>';
+      $('#mName').textContent = 'Between matches'; $('#mSub').textContent = 'Crew work updates below';
+      $('#wind').innerHTML = ''; $('#upnext').style.display = 'none';
+      renderSide(); renderTicker();
+    }
+    function setStatus(t) { $('#foot').textContent = t ? t + ' · ' + playAt : playAt; }
+
+    // ---- work networking ----
+    function pollCrew() {
+      fetch(server + '/api/crew', { cache: 'no-store' })
+        .then(function (r) { return r.json(); })
+        .then(function (cr) {
+          if (!cr || !cr.feed) return;
+          Wk.crew = cr;
+          var feed = cr.feed;
+          if (Wk.seen === null) {   // first load: show history in the ticker, but don't pop banners for it
+            Wk.seen = feed.reduce(function (m, f) { return Math.max(m, f.id || 0); }, 0);
+          } else {
+            feed.slice().reverse().forEach(function (f) {
+              if ((f.id || 0) > Wk.seen) { Wk.queue.push(f); Wk.seen = f.id; }
+            });
+          }
+          Wk.feed = feed;
+          renderTicker(); renderGoal(); pump();
+        })
+        .catch(function () {});
+    }
+    function pollCards() {
+      fetch(server + '/api/work/today', { cache: 'no-store' })
+        .then(function (r) { return r.json(); })
+        .then(function (res) { Wk.cards = (res && res.cards) || []; Wk.cardsOk = !!(res && res.ok); renderSide(); })
+        .catch(function () {});
+    }
+
+    // ---- work highlights: banner for checklist items, full-screen takeover for arena unlocks ----
+    function pump() {
+      if (Wk.showing || !Wk.queue.length) return;
+      var f = Wk.queue.shift();
+      Wk.showing = true;
+      var done = function () { Wk.showing = false; setTimeout(pump, 700); };
+      if (f.kind === 'map') {
+        var tk = $('#takeover');
+        tk.innerHTML = '<small>NEW ARENA UNLOCKED</small><h1>' + esc(f.item).toUpperCase() + '</h1><p>Unlocked by the crew’s work in Trello</p>';
+        tk.style.display = 'flex';
+        setTimeout(function () { tk.style.display = 'none'; done(); }, 10000);
+        return;
+      }
+      var el = $('#work');
+      var who = f.player ? '<b>' + esc(f.player) + '</b> completed ' : 'Completed: ';
+      el.innerHTML = '<div class="l1"><span class="tag">CREW WORK</span>' + who + '<b>' + esc(f.item) + '</b></div>' +
+                     '<div class="l2">' + esc(f.card) + (f.card && f.rewards ? ' · ' : '') + esc(f.rewards) + '</div>';
+      el.classList.add('show');
+      setTimeout(function () { el.classList.remove('show'); setTimeout(done, 500); }, 8000);
     }
 
     // ---- UI ----
@@ -235,23 +343,83 @@ var SERVER = '';
         un.innerHTML = '<small>UP NEXT · TEAM ' + TEAM_NAMES[p.team].toUpperCase() + '</small><b>' + esc(p.name) + '</b> <span class="t">· ' + timeLeft() + ' left</span>';
       } else un.style.display = 'none';
     }
-    function renderSide() {
-      var m = O.match; if (!m) return;
-      $('#side').innerHTML = m.config.team_order.map(function (t) {
+    function crewsHtml() {
+      var m = O.match;
+      return m.config.team_order.map(function (t) {
         var ws = O.st.worms.filter(function (w) { return w.team === t; });
         var out = !ws.some(function (w) { return w.alive; });
         return '<div class="team ' + (out ? 'out' : '') + '" style="border-color:' + TEAM_COLORS[t] + '"><h3 style="color:' + TEAM_COLORS[t] + '">' + TEAM_NAMES[t] + (out ? ' · OUT' : '') + '</h3>' +
           ws.map(function (w) {
             var turn = m.status === 'active' && m.current === w.id;
-            return '<div class="mem ' + (w.alive ? '' : 'dead') + '"><span>' + (turn ? '▶' : '') + '</span><span>' + esc(w.name) + (w.taped && w.alive ? ' 🩹' : '') + '</span><span class="hp">' + w.hp + '</span>' +
+            return '<div class="mem ' + (w.alive ? '' : 'dead') + '"><span>' + (turn ? '▶' : '') + '</span><span>' + esc(w.name) + '</span><span class="hp">' + w.hp + '</span>' +
               '<div class="bar"><div style="width:' + (w.hp / w.maxHp * 100) + '%;background:' + TEAM_COLORS[t] + '"></div></div></div>';
           }).join('') + '</div>';
       }).join('');
     }
-    function renderTicker() {
-      $('#ticker').innerHTML = O.plays.map(function (p, i) {
-        return '<div class="play ' + (i === 0 && Date.now() - p.at < 60000 ? 'fresh' : '') + '"><span class="n">T' + (p.idx + 1) + '</span>' + p.html + '</div>';
+    var EV_COLORS = { hockey: '#1e6fe0', concert: '#b46bff' };
+    function workPageCount() { return Math.max(1, Math.ceil(Wk.cards.length / CARDS_PER_PAGE)); }
+    function workHtml(page) {
+      if (!Wk.cards.length) return '<p class="empty">' + (Wk.cardsOk ? 'No cards due today.' : 'Today’s Trello cards will appear here.') + '</p>';
+      var pages = workPageCount();
+      var html = Wk.cards.slice(page * CARDS_PER_PAGE, (page + 1) * CARDS_PER_PAGE).map(function (cd) {
+        var full = cd.complete || (cd.total && cd.done >= cd.total);
+        var pct = cd.total ? Math.round(cd.done / cd.total * 100) : 0;
+        var right = full ? '<span class="done">✓ Done</span>' : (cd.total ? cd.done + ' / ' + cd.total : 'No checklist');
+        return '<div class="wc" style="border-color:' + (EV_COLORS[cd.event] || '#ffb400') + '"><div class="wn">' + esc(cd.name) + '</div>' +
+          '<div class="wr"><span class="wt">' + esc(cd.time) + '</span>' +
+          '<div class="wb"' + (cd.total ? '' : ' style="visibility:hidden"') + '><div style="width:' + pct + '%"></div></div>' +
+          '<span class="wd">' + right + '</span></div></div>';
       }).join('');
+      if (pages > 1) {
+        var dots = '';
+        for (var i = 0; i < pages; i++) dots += '<i class="' + (i === page ? 'on' : '') + '"></i>';
+        html += '<div class="dots">' + dots + '</div>';
+      }
+      return html;
+    }
+    // Rotation: Crews (during a match), then one page per 6 of today's cards.
+    function sidePages() {
+      var list = [];
+      if (O.match && O.st) list.push({ kind: 'crews' });
+      for (var i = 0; i < workPageCount(); i++) list.push({ kind: 'work', page: i });
+      return list;
+    }
+    function renderSide() {
+      var pages = sidePages();
+      if (sideIdx >= pages.length) sideIdx = 0;
+      var pg = pages[sideIdx];
+      if (pg.kind === 'work') {
+        var n = workPageCount();
+        $('#sideHead').innerHTML = 'TODAY’S WORK <span>' + (n > 1 ? 'Page ' + (pg.page + 1) + ' of ' + n
+          : esc(new Date().toLocaleDateString([], { weekday: 'short', month: 'numeric', day: 'numeric' }))) + '</span>';
+        $('#sideBody').innerHTML = workHtml(pg.page);
+      } else {
+        $('#sideHead').innerHTML = 'CREWS';
+        $('#sideBody').innerHTML = crewsHtml();
+      }
+    }
+    function renderTicker() {
+      $('#tGame').innerHTML = O.plays.length
+        ? O.plays.slice(0, 3).map(function (p, i) {
+            return '<div class="play ' + (i === 0 && Date.now() - p.at < 60000 ? 'fresh' : '') + '"><span class="n">T' + (p.idx + 1) + '</span>' + p.html + '</div>';
+          }).join('')
+        : '<p class="empty">' + (O.match ? 'Plays will appear here.' : 'No match in progress.') + '</p>';
+      $('#tWork').innerHTML = Wk.feed.length
+        ? Wk.feed.slice(0, 3).map(function (f) {
+            var fresh = Date.now() / 1000 - f.created < 600;
+            if (f.kind === 'map') return '<div class="play wfresh"><span class="star">★</span><b>' + esc(f.rewards) + '</b></div>';
+            return '<div class="play ' + (fresh ? 'wfresh' : '') + '"><span class="ok">✓</span>' + (f.player ? '<b>' + esc(f.player) + '</b> · ' : '') +
+                   esc(f.item) + (f.card ? ' <span class="c">· ' + esc(f.card) + '</span>' : '') + '</div>';
+          }).join('')
+        : '<p class="empty">Completed checklist items will appear here.</p>';
+    }
+    function renderGoal() {
+      var cr = Wk.crew; if (!cr) return;
+      var nx = cr.next;
+      if (!nx) { $('#goal').innerHTML = '<span class="lab">CREW GOAL</span><b>Every arena unlocked</b><span class="num">' + cr.credits + ' Crew Credits</span>'; return; }
+      var pct = Math.min(100, Math.round(cr.credits / nx.needed * 100));
+      $('#goal').innerHTML = '<span class="lab">NEXT ARENA</span><b>' + esc(nx.name) + '</b><div class="bar"><div style="width:' + pct + '%"></div></div>' +
+                             '<span class="num">' + cr.credits + ' / ' + nx.needed + ' Crew Credits</span>';
     }
     function renderOver() {
       var m = O.match, ov = $('#overlay');
@@ -264,7 +432,7 @@ var SERVER = '';
           : '<h1>DRAW</h1><p>Nobody survived the load-in.</p>';
       } else ov.style.display = 'none';
     }
-    function renderAll() { renderTop(); renderSide(); renderTicker(); renderOver(); }
+    function renderAll() { if (!O.match) return; renderTop(); renderSide(); renderTicker(); renderOver(); }
 
     // ---- broadcast camera: follow the action during plays, show the whole arena otherwise ----
     function updateCam() {
@@ -282,7 +450,7 @@ var SERVER = '';
 
     function frame(now) {
       requestAnimationFrame(frame);
-      if (!O.match || !O.st) return;
+      if (!O.match || !O.st) { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = '#07070d'; ctx.fillRect(0, 0, VW, VH); return; }
       if (!O.runner) {
         var t = O.queue.shift();
         if (t) startReplay(t, false);
@@ -298,9 +466,17 @@ var SERVER = '';
       if (cam.z > FIT + 0.05) RN.drawHud(ctx, O.st, o);
     }
 
-    poll();
+    renderSide(); renderTicker();
+    poll(); pollCrew(); pollCards();
     setInterval(poll, CFG.poll);
-    setInterval(function () { if (O.match) { renderTop(); renderTicker(); } }, 30000);
+    setInterval(pollCrew, 15000);
+    setInterval(pollCards, 60000);
+    setInterval(function () {   // advance the side-panel rotation
+      var pages = sidePages();
+      sideIdx = (sideIdx + 1) % pages.length;
+      renderSide();
+    }, CFG.side);
+    setInterval(function () { if (O.match) renderTop(); renderTicker(); }, 30000);
     setTimeout(function () { location.reload(); }, 6 * 3600 * 1000);
     requestAnimationFrame(frame);
   }
