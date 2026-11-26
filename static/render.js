@@ -3,6 +3,133 @@
   'use strict';
   const L = root.LoadIn, { W, H, PIT, FLOOR, R, TEAM_COLORS, T } = L;
 
+  // ---------- cosmetics (v4): draw-only, never affects gameplay or replays ----------
+  // Loaded from the same server this script came from, so it works in the game and the observer.
+  const SRC = (document.currentScript && document.currentScript.src) || location.href;
+  const API = (() => { try { return new URL(SRC, location.href).origin; } catch (e) { return ''; } })();
+  let LOOKS = {};
+  function refreshLooks() {
+    fetch(API + '/api/looks', { cache: 'no-store' })
+      .then(r => r.ok ? r.json() : {}).then(j => { if (j && typeof j === 'object') LOOKS = j; })
+      .catch(() => {});
+  }
+  refreshLooks();
+  setInterval(refreshLooks, 60000);
+  const lookOf = id => LOOKS[String(id)] || {};
+
+  const HARD_HATS = { hat_white: '#f2f2f2', hat_red: '#e0352b', hat_blue: '#2f6fd6', hat_black: '#1c1c22', hat_neon: '#7dff3a', hat_orange: '#ff7a1a' };
+  const HELMETS = { hat_bolt_home: ['#002868', '#ffffff'], hat_bolt_away: ['#ffffff', '#002868'], hat_bolt_remix: ['#00a7b5', '#0b0b10'] };
+
+  function drawHat(ctx, w, id) {
+    const f = w.face || 1;
+    if (HELMETS[id]) {                                   // Lightning helmet: fuller dome + bolt + visor
+      const [shell, bolt] = HELMETS[id];
+      ctx.fillStyle = shell; ctx.strokeStyle = 'rgba(0,0,0,.55)'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.arc(w.x, w.y - 1, R + 0.5, Math.PI * 1.02, Math.PI * 1.98); ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = bolt; ctx.beginPath();
+      ctx.moveTo(w.x + 1, w.y - 8); ctx.lineTo(w.x - 2, w.y - 3.5); ctx.lineTo(w.x + 0.5, w.y - 3.5);
+      ctx.lineTo(w.x - 1, w.y + 0.5); ctx.lineTo(w.x + 3, w.y - 4.5); ctx.lineTo(w.x + 0.5, w.y - 4.5); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = 'rgba(170,220,255,.55)'; ctx.fillRect(w.x + (f > 0 ? 1 : -7), w.y - 2, 6, 2);   // visor
+      return;
+    }
+    if (id === 'hat_thunderbug') {                       // ThunderBug: blue cap with antennae
+      ctx.strokeStyle = '#0b0b10'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(w.x - 2, w.y - 8); ctx.quadraticCurveTo(w.x - 5, w.y - 14, w.x - 6, w.y - 13);
+      ctx.moveTo(w.x + 2, w.y - 8); ctx.quadraticCurveTo(w.x + 5, w.y - 14, w.x + 6, w.y - 13); ctx.stroke();
+      ctx.fillStyle = '#ffd400'; ctx.beginPath(); ctx.arc(w.x - 6, w.y - 13, 1.5, 0, 7); ctx.arc(w.x + 6, w.y - 13, 1.5, 0, 7); ctx.fill();
+      ctx.fillStyle = '#1e5bd8'; ctx.beginPath(); ctx.arc(w.x, w.y - 3, R - 1, Math.PI, 0); ctx.fill();
+      ctx.fillRect(w.x + (f > 0 ? -1 : -8), w.y - 3, 9, 2);   // brim
+      return;
+    }
+    // hard hat (default yellow, or the equipped colour)
+    ctx.fillStyle = HARD_HATS[id] || '#ffd400';
+    ctx.beginPath(); ctx.arc(w.x, w.y - 3, R - 1, Math.PI, 0); ctx.fill();
+    ctx.fillRect(w.x - R - 1 + (f > 0 ? 2 : 0), w.y - 3, 2 * R, 2);
+    if (id === 'hat_black' || id === 'hat_blue') { ctx.strokeStyle = 'rgba(255,255,255,.35)'; ctx.lineWidth = 0.8; ctx.beginPath(); ctx.arc(w.x, w.y - 3, R - 1, Math.PI, 0); ctx.stroke(); }
+  }
+
+  function drawEyes(ctx, w, id) {
+    const f = w.face || 1, ex = w.x + f * 3, ey = w.y + 1;
+    if (id === 'eyes_sunglasses') {
+      ctx.fillStyle = '#0b0b10'; ctx.fillRect(ex - 3, ey - 1.6, 6, 3.2);
+      ctx.fillRect(w.x - f * 1, ey - 0.8, f * 2, 1);
+      ctx.fillStyle = 'rgba(255,255,255,.6)'; ctx.fillRect(ex - 2, ey - 1.2, 1.2, 0.8);
+      return;
+    }
+    ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(ex, ey, 2.2, 0, 7); ctx.fill();
+    let px = ex + f * 0.8, py = ey;
+    if (id === 'eyes_crossed') px = ex - f * 0.9;
+    ctx.fillStyle = '#000'; ctx.beginPath(); ctx.arc(px, py, 1, 0, 7); ctx.fill();
+    if (id === 'eyes_sleepy') {                          // heavy eyelid
+      ctx.fillStyle = TEAM_COLORS[w.team]; ctx.beginPath(); ctx.arc(ex, ey, 2.4, Math.PI, 0); ctx.fill();
+      ctx.strokeStyle = '#000'; ctx.lineWidth = 0.6; ctx.beginPath(); ctx.moveTo(ex - 2.2, ey); ctx.lineTo(ex + 2.2, ey); ctx.stroke();
+    } else if (id === 'eyes_angry') {                    // slanted brow
+      ctx.strokeStyle = '#000'; ctx.lineWidth = 1.2; ctx.beginPath();
+      ctx.moveTo(ex - f * 2.5, ey - 3.6); ctx.lineTo(ex + f * 2.2, ey - 2); ctx.stroke();
+    } else if (id === 'eyes_safety') {                   // clear wrap-around lens
+      ctx.strokeStyle = 'rgba(210,235,255,.95)'; ctx.lineWidth = 0.8; ctx.fillStyle = 'rgba(180,220,255,.25)';
+      ctx.beginPath(); ctx.rect(ex - 3, ey - 2.4, 6, 4.4); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(ex - f * 3, ey - 0.5); ctx.lineTo(w.x - f * 6, ey - 0.5); ctx.stroke();
+    }
+  }
+
+  function drawAccessory(ctx, w, id) {
+    const f = w.face || 1;
+    if (id === 'acc_facepaint') {                        // blue/white stripes on the cheek
+      ctx.fillStyle = '#1e4fd8'; ctx.fillRect(w.x + f * 1 - 1, w.y + 3.2, 2, 2.6);
+      ctx.fillStyle = '#ffffff'; ctx.fillRect(w.x + f * 3 - 1, w.y + 3.2, 2, 2.6);
+      ctx.fillStyle = '#1e4fd8'; ctx.fillRect(w.x + f * 5 - 1, w.y + 3.2, 2, 2.6);
+    } else if (id === 'acc_foamfinger') {                // big foam finger held up behind the worm
+      const hx = w.x - f * 8, hy = w.y - 1;
+      ctx.fillStyle = '#1e4fd8'; ctx.strokeStyle = 'rgba(0,0,0,.6)'; ctx.lineWidth = 0.8;
+      ctx.beginPath(); ctx.rect(hx - 3, hy - 1, 6, 6); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.rect(hx - 1.3, hy - 8, 2.6, 7.5); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#fff'; ctx.fillRect(hx - 2, hy + 1.5, 4, 1);
+    } else if (id === 'acc_vip' || id === 'acc_tour') {  // lanyard + credential
+      ctx.strokeStyle = id === 'acc_vip' ? '#d4af37' : '#e0352b'; ctx.lineWidth = 0.9;
+      const cx = w.x - (w.face || 1) * 1.5;
+      ctx.beginPath(); ctx.moveTo(cx - 3, w.y - 1); ctx.lineTo(cx, w.y + 2); ctx.lineTo(cx + 3, w.y - 1); ctx.stroke();
+      ctx.fillStyle = id === 'acc_vip' ? '#d4af37' : '#111'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 0.5;
+      ctx.beginPath(); ctx.rect(cx - 2.5, w.y + 2, 5, 5.5); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = id === 'acc_vip' ? '#111' : '#d4af37'; ctx.font = 'bold 2.4px system-ui, sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText(id === 'acc_vip' ? 'VIP' : 'TOUR', cx, w.y + 5.6);
+    }
+  }
+
+  // Projectile trails: positions are remembered per projectile on the drawing side only.
+  const TRAILED = { tshirt: 1, pyro: 1, gaff: 1, zamboni: 1 };
+  const CONFETTI = ['#ff3b6b', '#ffd400', '#3fd0ff', '#7dff3a', '#b46bff'];
+  function drawTrail(ctx, p, now) {
+    if (!TRAILED[p.w]) return;
+    const style = lookOf(p.owner).trail; if (!style) return;
+    const tr = p._tr || (p._tr = []);
+    const last = tr[tr.length - 1];
+    if (!last || Math.abs(last[0] - p.x) + Math.abs(last[1] - p.y) > 2) tr.push([p.x, p.y]);
+    if (tr.length > 26) tr.shift();
+    const n = tr.length;
+    if (style === 'trail_lightning') {
+      ctx.strokeStyle = 'rgba(120,220,255,.9)'; ctx.lineWidth = 1.6; ctx.beginPath();
+      tr.forEach((q, i) => { const j = ((i * 7919 + (now / 60 | 0)) % 5) - 2; i ? ctx.lineTo(q[0] + j, q[1] - j) : ctx.moveTo(q[0], q[1]); });
+      ctx.stroke();
+      return;
+    }
+    for (let i = 0; i < n; i++) {
+      const [x, y] = tr[i], a = (i + 1) / n;
+      if (style === 'trail_fire') {
+        ctx.fillStyle = `rgba(255,${80 + 150 * a | 0},0,${a * 0.7})`; ctx.beginPath(); ctx.arc(x, y, 1 + a * 3, 0, 7); ctx.fill();
+      } else if (style === 'trail_spark') {
+        if (i % 2) continue;
+        ctx.fillStyle = `rgba(255,230,90,${a})`; ctx.fillRect(x - 1, y - 1, 2, 2);
+      } else if (style === 'trail_smoke') {
+        ctx.fillStyle = `rgba(170,170,180,${a * 0.35})`; ctx.beginPath(); ctx.arc(x, y - (n - i) * 0.3, 2 + (n - i) * 0.25, 0, 7); ctx.fill();
+      } else if (style === 'trail_confetti') {
+        if (i % 2) continue;
+        ctx.fillStyle = CONFETTI[i % CONFETTI.length]; ctx.globalAlpha = a;
+        ctx.fillRect(x - 1.2 + Math.sin(i + now / 200) * 2, y - 1.2, 2.4, 2.4); ctx.globalAlpha = 1;
+      }
+    }
+  }
+
   function canvas(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; }
 
   function fitZoom(VW, VH) { return Math.min(VW / W, VH / H); }
@@ -146,7 +273,7 @@
 
     // ---------- sprites ----------
     function drawWorm(ctx, w, now, active) {
-      const col = TEAM_COLORS[w.team];
+      const col = TEAM_COLORS[w.team], look = lookOf(w.id);
       if (!w.alive) {
         if (w.pit) return;
         ctx.fillStyle = '#6b6f80'; ctx.fillRect(w.x - 6, w.y - 4, 12, 11);
@@ -163,28 +290,36 @@
         ctx.stroke();
         ctx.fillStyle = '#c0c4cc'; ctx.fillRect(r.ax - 2, r.ay - 2, 4, 4);
       }
+      if (look.accessory === 'acc_foamfinger') drawAccessory(ctx, w, look.accessory);   // held behind the body
       ctx.fillStyle = col; ctx.strokeStyle = 'rgba(0,0,0,.6)'; ctx.lineWidth = 1.5;
       ctx.beginPath(); ctx.ellipse(w.x, w.y + 1, R, R, 0, 0, 7); ctx.fill(); ctx.stroke();
-      ctx.fillStyle = '#ffd400'; ctx.beginPath(); ctx.arc(w.x, w.y - 3, R - 1, Math.PI, 0); ctx.fill();
-      ctx.fillRect(w.x - R - 1 + (w.face > 0 ? 2 : 0), w.y - 3, 2 * R, 2);
+      if (look.accessory && look.accessory !== 'acc_foamfinger') drawAccessory(ctx, w, look.accessory);
+      drawHat(ctx, w, look.hat);
+      drawEyes(ctx, w, look.eyes);
       const f = w.face || 1;
-      ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(w.x + f * 3, w.y + 1, 2.2, 0, 7); ctx.fill();
-      ctx.fillStyle = '#000'; ctx.beginPath(); ctx.arc(w.x + f * 3.8, w.y + 1, 1, 0, 7); ctx.fill();
       if (w.rope) { ctx.fillStyle = '#f5c518'; ctx.fillRect(w.x + f * 5 - 3, w.y + 1, 6, 5); }
       if (w.taped) {
         ctx.strokeStyle = 'rgba(150,150,160,.95)'; ctx.lineWidth = 3;
         ctx.beginPath(); ctx.moveTo(w.x - 9, w.y - 6); ctx.lineTo(w.x + 9, w.y + 8); ctx.moveTo(w.x + 9, w.y - 6); ctx.lineTo(w.x - 9, w.y + 8); ctx.stroke();
       }
+      const hatTop = look.hat === 'hat_thunderbug' ? 6 : 0;   // keep labels clear of the antennae
       ctx.font = 'bold 9px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.lineWidth = 3; ctx.strokeStyle = '#000';
-      const label = `${w.name} ${w.hp}`;
-      ctx.strokeText(label, w.x, w.y - 14); ctx.fillStyle = col; ctx.fillText(label, w.x, w.y - 14);
+      const label = `${w.name} ${w.hp}`, ly = w.y - 14 - hatTop;
+      ctx.strokeText(label, w.x, ly); ctx.fillStyle = col; ctx.fillText(label, w.x, ly);
+      let top = ly;
+      if (look.title_text) {
+        top = ly - 9;
+        ctx.font = 'italic bold 7px system-ui, sans-serif'; ctx.lineWidth = 2.5;
+        ctx.strokeText(look.title_text, w.x, top); ctx.fillStyle = '#ffd77a'; ctx.fillText(look.title_text, w.x, top);
+      }
       if (active) {
-        const by = w.y - 32 + Math.sin(now / 150) * 3;
+        const by = top - 18 + Math.sin(now / 150) * 3;
         ctx.fillStyle = '#ffb400'; ctx.beginPath(); ctx.moveTo(w.x - 5, by); ctx.lineTo(w.x + 5, by); ctx.lineTo(w.x, by + 7); ctx.fill();
       }
     }
 
-    function drawProj(ctx, p) {
+    function drawProj(ctx, p, now) {
+      drawTrail(ctx, p, now);
       if (p.w === 'tshirt') { ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(Math.atan2(p.vy, p.vx)); ctx.fillStyle = '#fff'; ctx.fillRect(-6, -3, 12, 6); ctx.fillStyle = '#e74c3c'; ctx.fillRect(-1, -3, 2, 6); ctx.restore(); }
       else if (p.w === 'pyro') { ctx.fillStyle = '#ff7b00'; ctx.beginPath(); ctx.arc(p.x, p.y, 4, 0, 7); ctx.fill(); ctx.fillStyle = 'rgba(255,200,0,.5)'; ctx.beginPath(); ctx.arc(p.x - p.vx, p.y - p.vy, 3, 0, 7); ctx.fill(); }
       else if (p.w === 'spark') { ctx.fillStyle = '#ffe14d'; ctx.beginPath(); ctx.arc(p.x, p.y, 2.5, 0, 7); ctx.fill(); }
@@ -252,7 +387,7 @@
       ctx.drawImage(terrCv, 0, 0);
       drawPit(ctx, now);
       for (const w of st.worms) drawWorm(ctx, w, now, w.id === o.activeId);
-      for (const p of st.proj) drawProj(ctx, p);
+      for (const p of st.proj) drawProj(ctx, p, now);
       for (const f of st.fx) drawFx(ctx, f);
     }
 
@@ -299,5 +434,5 @@
     return { draw, drawHud, terrain: terrCv };
   }
 
-  root.LoadInRender = { create, fitZoom, clampCam, toWorld, toScreen };
+  root.LoadInRender = { create, fitZoom, clampCam, toWorld, toScreen, refreshLooks };
 })(window);

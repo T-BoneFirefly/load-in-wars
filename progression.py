@@ -113,10 +113,27 @@ def equipped_map(c, pid):
     return {i["category"]: i["id"] for i in get_inventory(c, pid) if i["equipped"]}
 
 
+def all_looks(c):
+    """Equipped cosmetics for every player: {player_id: {category: cosmetic_id}}. Titles include display text."""
+    out = {}
+    for r in c.execute(
+            "SELECT i.player_id, k.category, k.id, k.name FROM player_inventory i "
+            "JOIN cosmetics k ON k.id = i.cosmetic_id WHERE i.equipped=1"):
+        look = out.setdefault(str(r[0]), {})
+        look[r[1]] = r[2]
+        if r[1] == "title":
+            look["title_text"] = r[3]
+    return out
+
+
 # ---------------- API ----------------
 def handle(handler, method, parts, c):
     """Return a JSON-able result for progression routes, or None if the route isn't ours."""
     p0 = parts[0] if parts else ""
+
+    if method == "GET" and p0 == "looks":
+        # Public, read-only: used by the renderer (game + observer) to draw cosmetics.
+        return all_looks(c)
 
     if method == "GET" and p0 == "locker":
         me = handler.me(c)
