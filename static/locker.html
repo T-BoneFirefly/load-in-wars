@@ -17,10 +17,13 @@
   .card { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px 16px; margin-bottom:14px; }
   h2 { margin:0 0 10px; font-size:16px; text-transform:uppercase; letter-spacing:1px; color:var(--accent); }
   h3 { margin:14px 0 8px; font-size:13px; text-transform:uppercase; letter-spacing:1px; color:var(--dim); }
-  button { background:#2a2d4a; color:var(--text); border:1px solid #3b3f66; border-radius:6px; padding:6px 12px; font:inherit; cursor:pointer; }
+  button, select, input { background:#2a2d4a; color:var(--text); border:1px solid #3b3f66; border-radius:6px; padding:6px 12px; font:inherit; }
+  button { cursor:pointer; }
+  input { background:#0f1020; width:90px; }
   button:hover:not(:disabled) { border-color:var(--accent); }
   button:disabled { opacity:.4; cursor:default; }
   button.primary { background:var(--accent); color:#111; border:none; font-weight:700; }
+  button.danger { background:#5a1d1d; border-color:#8a2b2b; }
   .tokens { display:flex; gap:12px; flex-wrap:wrap; }
   .tok { background:#0f1020; border:1px solid var(--line); border-radius:10px; padding:10px 16px; min-width:130px; }
   .tok b { font-size:24px; display:block; }
@@ -42,6 +45,10 @@
   .msg.ok { color:var(--good); } .msg.err { color:var(--bad); }
   .log div { padding:6px 0; border-bottom:1px solid var(--line); display:flex; gap:12px; }
   .log span { color:var(--dim); white-space:nowrap; min-width:120px; }
+  .adm { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:8px 0; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  td, th { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); }
+  th { color:var(--dim); font-weight:600; }
 </style>
 </head>
 <body>
@@ -60,7 +67,7 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>
 const me = JSON.parse(localStorage.getItem('loadin_me') || 'null');
 const CUR = { universal: 'Universal', hockey: 'Hockey', concert: 'Concert' };
 const CAT = { hat: 'Headwear', eyes: 'Eyes', accessory: 'Accessories', title: 'Titles', trail: 'Projectile Trails', emote: 'Celebrations' };
-let tab = 'store', store = null, locker = null, flash = null;
+let tab = 'store', store = null, locker = null, admin = null, flash = null;
 
 if (!me) {
   $('#main').innerHTML = '<div class="card">Sign in on the <a href="/" style="color:var(--accent)">main page</a> first, then come back to the Locker.</div>';
@@ -82,6 +89,8 @@ async function api(path, body) {
 async function load() {
   try {
     [store, locker] = await Promise.all([api('store'), api('locker')]);
+    if (locker.is_admin) admin = await api('admin');
+    $('#who').innerHTML = `Signed in as <b>${esc(me.name)}</b>${locker.is_admin ? ' · <span style="color:var(--accent)">Admin</span>' : ''}`;
     render();
   } catch (e) {
     $('#main').innerHTML = `<div class="card msg err">${esc(e.message)}</div>`;
@@ -111,7 +120,35 @@ function itemHtml(it, mode) {
   </div>`;
 }
 
+function adminHtml() {
+  const opts = admin.players.map(p => `<option value="${p.id}" ${p.id === me.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
+  const items = admin.items.map(i => `<option value="${i.id}">${esc(CAT[i.category] || i.category)} · ${esc(i.name)}</option>`).join('');
+  const toks = admin.token_types.map(t => `<option value="${t}">${CUR[t] || t}</option>`).join('');
+  return `
+    <div class="adm"><label>Player <select id="aPlayer">${opts}</select></label></div>
+    <h3>Cosmetics</h3>
+    <div class="adm">
+      <button class="primary" data-admin="unlock_all">Unlock every cosmetic</button>
+      <select id="aItem">${items}</select>
+      <button data-admin="grant">Give this cosmetic</button>
+    </div>
+    <h3>Tokens</h3>
+    <div class="adm">
+      <select id="aTok">${toks}</select>
+      <input id="aAmt" type="number" value="10" step="1">
+      <button data-admin="tokens">Add (use a negative number to remove)</button>
+    </div>
+    <h3>Reset</h3>
+    <div class="adm"><button class="danger" data-admin="reset">Reset player to zero tokens and no cosmetics</button></div>
+    <h3>Players</h3>
+    <table><tr><th>Player</th><th>Universal</th><th>Hockey</th><th>Concert</th><th>Cosmetics owned</th></tr>
+    ${admin.players.map(p => `<tr><td>${esc(p.name)}</td><td>${p.tokens.universal}</td><td>${p.tokens.hockey}</td><td>${p.tokens.concert}</td><td>${p.owned}</td></tr>`).join('')}
+    </table>
+    <p class="dim">After giving yourself cosmetics, equip them from the My Locker tab.</p>`;
+}
+
 function render() {
+  if (tab === 'admin' && !locker.is_admin) tab = 'store';
   let body = '';
   if (tab === 'store') {
     for (const cur of Object.keys(CUR)) {
@@ -126,6 +163,8 @@ function render() {
       if (!items.length) continue;
       body += `<h3>${CAT[cat]}</h3><div class="grid">${items.map(i => itemHtml(i, 'inv')).join('')}</div>`;
     }
+  } else if (tab === 'admin') {
+    body = adminHtml();
   } else {
     body = '<div class="dim">Loading…</div>';
     api('rewards').then(rows => {
@@ -135,6 +174,7 @@ function render() {
         : '<p class="dim">No rewards yet.</p>';
     }).catch(e => { $('#tabBody').innerHTML = `<p class="msg err">${esc(e.message)}</p>`; });
   }
+  const keepPlayer = $('#aPlayer') && $('#aPlayer').value;
   $('#main').innerHTML = `
     <div class="card"><h2>My Tokens</h2>${tokensHtml()}<p class="msg ${flash ? flash.cls : ''}" id="msg">${flash ? esc(flash.text) : ''}</p></div>
     <div class="card">
@@ -142,16 +182,18 @@ function render() {
         <button data-tab="store" class="${tab === 'store' ? 'on' : ''}">Store</button>
         <button data-tab="inv" class="${tab === 'inv' ? 'on' : ''}">My Locker (${locker.inventory.length})</button>
         <button data-tab="log" class="${tab === 'log' ? 'on' : ''}">Reward Log</button>
+        ${locker.is_admin ? `<button data-tab="admin" class="${tab === 'admin' ? 'on' : ''}">Admin</button>` : ''}
       </div>
       <div id="tabBody">${body}</div>
     </div>`;
+  if (keepPlayer && $('#aPlayer')) $('#aPlayer').value = keepPlayer;
   flash = null;
 }
 
 async function act(path, body, okText) {
   try {
     const r = await api(path, body);
-    flash = r.ok ? { cls: 'ok', text: okText } : { cls: 'err', text: r.error || 'Something went wrong' };
+    flash = r.ok ? { cls: 'ok', text: r.message || okText } : { cls: 'err', text: r.error || 'Something went wrong' };
   } catch (e) { flash = { cls: 'err', text: e.message }; }
   await load();
 }
@@ -165,6 +207,14 @@ document.addEventListener('click', e => {
   }
   else if (t.dataset.equip) act('equip', { id: t.dataset.equip }, 'Equipped.');
   else if (t.dataset.unequip) act('equip', { category: t.dataset.unequip }, 'Unequipped.');
+  else if (t.dataset.admin) {
+    const a = t.dataset.admin, player_id = +$('#aPlayer').value;
+    const name = $('#aPlayer').selectedOptions[0].textContent;
+    if (a === 'unlock_all') act('admin/unlock_all', { player_id });
+    else if (a === 'grant') act('admin/grant', { player_id, cosmetic_id: $('#aItem').value });
+    else if (a === 'tokens') act('admin/tokens', { player_id, token_type: $('#aTok').value, amount: parseInt($('#aAmt').value, 10) || 0 });
+    else if (a === 'reset' && confirm(`Reset ${name} to zero tokens and no cosmetics? This can’t be undone.`)) act('admin/reset', { player_id });
+  }
 });
 
 load();

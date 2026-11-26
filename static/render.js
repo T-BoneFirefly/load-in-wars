@@ -56,9 +56,18 @@
       ctx.fillStyle = 'rgba(255,255,255,.6)'; ctx.fillRect(ex - 2, ey - 1.2, 1.2, 0.8);
       return;
     }
+    if (id === 'eyes_crossed') {                         // two eyes, pupils pointing at each other
+      const e1 = w.x + f * 0.6, e2 = w.x + f * 4.6, ey2 = ey - 0.5;
+      ctx.fillStyle = '#fff'; ctx.strokeStyle = 'rgba(0,0,0,.5)'; ctx.lineWidth = 0.5;
+      ctx.beginPath(); ctx.arc(e1, ey2, 2, 0, 7); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.arc(e2, ey2, 2, 0, 7); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#000';
+      ctx.beginPath(); ctx.arc(e1 + f * 1.1, ey2 + 0.3, 0.9, 0, 7); ctx.fill();
+      ctx.beginPath(); ctx.arc(e2 - f * 1.1, ey2 + 0.3, 0.9, 0, 7); ctx.fill();
+      return;
+    }
     ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(ex, ey, 2.2, 0, 7); ctx.fill();
-    let px = ex + f * 0.8, py = ey;
-    if (id === 'eyes_crossed') px = ex - f * 0.9;
+    const px = ex + f * 0.8, py = ey;
     ctx.fillStyle = '#000'; ctx.beginPath(); ctx.arc(px, py, 1, 0, 7); ctx.fill();
     if (id === 'eyes_sleepy') {                          // heavy eyelid
       ctx.fillStyle = TEAM_COLORS[w.team]; ctx.beginPath(); ctx.arc(ex, ey, 2.4, Math.PI, 0); ctx.fill();

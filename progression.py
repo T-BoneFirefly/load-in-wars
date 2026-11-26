@@ -5,9 +5,17 @@ server.py calls:
   progression.seed(c)                          inside init_db()
   progression.handle(self, method, parts, c)   at the end of Handler.api()
 """
+import os
 import time
 
 TOKEN_TYPES = ("universal", "hockey", "concert")
+
+# Admins: comma-separated player names in the LOADIN_ADMINS env var (set in the systemd service file).
+ADMINS = {n.strip().lower() for n in os.environ.get("LOADIN_ADMINS", "").split(",") if n.strip()}
+
+
+def is_admin(row):
+    return bool(row) and row["name"].lower() in ADMINS
 
 # (id, name, category, cost, currency)
 CATALOG = [
@@ -137,7 +145,7 @@ def handle(handler, method, parts, c):
 
     if method == "GET" and p0 == "locker":
         me = handler.me(c)
-        return {"player": {"id": me["id"], "name": me["name"]},
+        return {"player": {"id": me["id"], "name": me["name"]}, "is_admin": is_admin(me),
                 "tokens": get_tokens(c, me["id"]),
                 "inventory": get_inventory(c, me["id"]),
                 "equipped": equipped_map(c, me["id"])}
@@ -196,5 +204,73 @@ def handle(handler, method, parts, c):
         if item_id:
             c.execute("UPDATE player_inventory SET equipped=1 WHERE player_id=? AND cosmetic_id=?", (me["id"], item_id))
         return {"ok": True, "equipped": equipped_map(c, me["id"])}
+
+    # ---------------- admin (testing / management) ----------------
+    if p0 == "admin":
+        me = handler.me(c)
+        if not is_admin(me):
+            return {"ok": False, "error": "Admins only"}
+        sub = parts[1] if len(parts) > 1 else ""
+        b = handler.body() if method == "POST" else {}
+
+        def target():
+            pid = int(b.get("player_id") or me["id"])
+            row = c.execute("SELECT id, name FROM players WHERE id=?", (pid,)).fetchone()
+            if not row:
+                raise ValueError("Unknown player")
+            return row
+
+        def grant(pid, cid):
+            c.execute("INSERT OR IGNORE INTO player_inventory(player_id, cosmetic_id, equipped, unlocked_at) "
+                      "VALUES(?,?,0,?)", (pid, cid, time.time()))
+
+        try:
+            if method == "GET" and sub == "":
+                players = []
+                for r in c.execute("SELECT id, name FROM players ORDER BY name").fetchall():
+                    n = c.execute("SELECT COUNT(*) FROM player_inventory WHERE player_id=?", (r[0],)).fetchone()[0]
+                    players.append({"id": r[0], "name": r[1], "tokens": get_tokens(c, r[0]), "owned": n})
+                items = [{"id": r[0], "name": r[1], "category": r[2], "currency": r[3]}
+                         for r in c.execute("SELECT id, name, category, currency_type FROM cosmetics ORDER BY category, name")]
+                return {"ok": True, "players": players, "items": items, "token_types": list(TOKEN_TYPES)}
+
+            if method == "POST" and sub == "unlock_all":
+                t = target()
+                for r in c.execute("SELECT id FROM cosmetics").fetchall():
+                    grant(t["id"], r[0])
+                log_reward(c, t["id"], "Admin: unlocked every cosmetic")
+                return {"ok": True, "message": f"Unlocked every cosmetic for {t['name']}"}
+
+            if method == "POST" and sub == "grant":
+                t = target()
+                cid = str(b.get("cosmetic_id", ""))
+                item = c.execute("SELECT name FROM cosmetics WHERE id=?", (cid,)).fetchone()
+                if not item:
+                    return {"ok": False, "error": "Unknown cosmetic"}
+                grant(t["id"], cid)
+                log_reward(c, t["id"], f"Admin gift: {item[0]}")
+                return {"ok": True, "message": f"Gave {item[0]} to {t['name']}"}
+
+            if method == "POST" and sub == "tokens":
+                t = target()
+                tt = str(b.get("token_type", ""))
+                if tt not in TOKEN_TYPES:
+                    return {"ok": False, "error": "Unknown token type"}
+                amt = int(b.get("amount") or 0)
+                bal = get_tokens(c, t["id"]).get(tt, 0)
+                amt = max(amt, -bal)  # never go below zero
+                add_tokens(c, t["id"], tt, amt)
+                log_reward(c, t["id"], f"Admin: {amt:+d} {tt.title()}")
+                return {"ok": True, "message": f"{t['name']}: {amt:+d} {tt.title()} (now {bal + amt})"}
+
+            if method == "POST" and sub == "reset":
+                t = target()
+                c.execute("DELETE FROM player_inventory WHERE player_id=?", (t["id"],))
+                c.execute("DELETE FROM player_tokens WHERE player_id=?", (t["id"],))
+                log_reward(c, t["id"], "Admin: tokens and cosmetics reset")
+                return {"ok": True, "message": f"Reset {t['name']} to zero tokens and no cosmetics"}
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+        return {"ok": False, "error": "Unknown admin action"}
 
     return None
