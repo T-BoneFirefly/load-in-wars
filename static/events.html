@@ -21,7 +21,7 @@
           radial-gradient(ellipse at 30% 20%, #23262c 0%, #121316 75%); }
 
   .tab { position:absolute; top:0; height:88px; background:#3fb3f6; border-radius:0 0 44px 44px;
-         display:flex; align-items:center; justify-content:center; color:#0d0f14; font-weight:900;
+         display:flex; align-items:center; justify-content:center; color:#0d0f14; font-weight:700;
          font-size:64px; letter-spacing:1px; text-transform:uppercase; white-space:nowrap; overflow:hidden; padding:0 24px; box-sizing:border-box; }
   #tabL { left:29px; width:591px; }
   #tabR { left:958px; width:674px; height:94px; }
@@ -29,13 +29,18 @@
   /* ---------- left: event list ---------- */
   #list { position:absolute; left:29px; top:124px; width:591px; height:914px; border-radius:44px; overflow:hidden;
           background:#3399d8; display:flex; flex-direction:column; }
-  .row { height:134px; margin-bottom:7px; background:#0b2c7d; display:flex; flex-direction:column; align-items:center;
-         justify-content:center; padding:0 22px; box-sizing:border-box; color:#3e60b0; flex:none; }
+  #rows { flex:1; }
+  .row { height:134px; margin-bottom:7px; display:flex; flex-direction:column; align-items:center;
+         justify-content:center; padding:0 22px; box-sizing:border-box; flex:none;
+         background:#0b2c7d; color:#3e60b0; }
   .row.on { background:#0c6de9; color:#fff; }
-  .row .nm { font-size:56px; font-weight:800; line-height:1.05; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:100%; }
+  .row.sparkman { background:#0e4421; color:#3f8f5a; }
+  .row.sparkman.on { background:#1fb04c; color:#fff; }
+  .row.concert { background:#5a4700; color:#a88e2a; }
+  .row.concert.on { background:#f5c400; color:#1a1500; }
+  .row .nm { font-size:54px; font-weight:600; line-height:1.05; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:100%; }
   .row .tm { font-size:32px; margin-top:4px; white-space:nowrap; }
-  .row.blank { background:#0b2c7d; }
-  #listDots { flex:1; display:flex; align-items:center; justify-content:center; }
+  #listDots { height:70px; flex:none; display:flex; align-items:center; justify-content:center; }
 
   /* ---------- right: details ---------- */
   #detail { position:absolute; left:661px; top:124px; width:1215px; height:912px; border-radius:44px; overflow:hidden;
@@ -43,26 +48,43 @@
             background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='300' height='300'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 .08 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>"); }
   #dHead { height:150px; flex:none; background:#0c6de9; color:#fff; display:flex; flex-direction:column; align-items:center;
            justify-content:center; padding:0 30px; box-sizing:border-box; }
-  #dName { font-size:64px; font-weight:900; text-transform:uppercase; line-height:1.05; white-space:nowrap; overflow:hidden;
+  #dName { font-size:64px; font-weight:700; text-transform:uppercase; line-height:1.05; white-space:nowrap; overflow:hidden;
            text-overflow:ellipsis; max-width:100%; }
   #dTime { font-size:46px; margin-top:4px; white-space:nowrap; }
-  #dBody { flex:1; padding:26px 34px 0; color:#10141c; overflow:hidden; box-sizing:border-box; }
-  .sec { font-size:50px; font-weight:900; text-transform:uppercase; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-bottom:6px; }
-  .sec span { font-weight:500; text-transform:none; }
+  #dBody { flex:1; padding:26px 34px 0; color:#10141c; overflow:hidden; box-sizing:border-box; position:relative; }
+  .sec { font-size:50px; font-weight:600; text-transform:uppercase; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-bottom:6px; }
+  .sec span { font-weight:400; text-transform:none; }
   .em { font-size:44px; margin-bottom:4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .desc { font-size:42px; line-height:1.55; white-space:pre-line;
           display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:7; overflow:hidden; }
-  .it { font-size:42px; line-height:64px; height:64px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .box { display:inline-block; width:32px; height:32px; border:3px solid #10141c; border-radius:4px; box-sizing:border-box;
-         margin-right:14px; vertical-align:middle; position:relative; top:-4px; text-align:center; font-size:26px; line-height:26px; font-weight:900; }
+  /* checklist items: long names wrap, continuation lines indent past the checkbox */
+  .it { display:flex; align-items:flex-start; font-size:42px; line-height:54px; padding:5px 8px; margin:0 -8px; border-radius:10px; }
+  .it .tx { flex:1; min-width:0; overflow-wrap:anywhere; }
+  .box { flex:none; width:32px; height:32px; border:3px solid #10141c; border-radius:4px; box-sizing:border-box;
+         margin:11px 16px 0 0; text-align:center; font-size:26px; line-height:26px; font-weight:700; }
   .it.done .box { background:#dfe8f4; border-color:#7d8fa8; color:#1f7a3a; }
-  .sub { font-size:32px; line-height:46px; height:46px; padding-left:52px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .sub { font-size:32px; line-height:42px; padding:0 0 6px 56px; overflow-wrap:anywhere; }
   .none { font-size:44px; margin-top:10px; }
   #detDots { height:86px; flex:none; display:flex; align-items:center; justify-content:center; }
+  #measure { position:absolute; left:-9999px; top:0; width:1147px; visibility:hidden; }
 
   .dots { display:flex; gap:10px; }
   .dots i { width:34px; height:34px; border-radius:50%; background:#4a5aa8; display:block; }
   .dots i.on { background:#0c6de9; }
+
+  /* ---------- task-completed drop-down + check-off animation ---------- */
+  #drop { position:absolute; z-index:20; left:661px; width:1215px; top:0; transform:translateY(-110%); transition:transform .55s cubic-bezier(.2,.9,.3,1.2);
+          background:#1e9e4a; color:#fff; border-radius:0 0 40px 40px; padding:14px 40px 18px; box-sizing:border-box;
+          box-shadow:0 12px 40px rgba(0,0,0,.45); text-align:center; }
+  #drop.show { transform:translateY(0); }
+  #drop .k { font-size:30px; font-weight:700; letter-spacing:4px; opacity:.85; }
+  #drop .m { font-size:44px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .it.flash { animation:flash 2.4s ease; }
+  @keyframes flash { 0%{background:rgba(46,204,113,0)} 15%{background:rgba(46,204,113,.75)} 100%{background:rgba(46,204,113,0)} }
+  .it.pop .box { animation:pop .7s ease; }
+  @keyframes pop { 0%{transform:scale(1)} 45%{transform:scale(1.7); background:#2ecc71; border-color:#1f7a3a; color:#fff} 100%{transform:scale(1)} }
+  .sub.fadein { animation:fadein .9s ease both; }
+  @keyframes fadein { from{opacity:0; transform:translateY(-8px)} to{opacity:1; transform:none} }
 </style>
 </head>
 <body>
@@ -75,6 +97,8 @@
     <div id="dBody"></div>
     <div id="detDots"></div>
   </div>
+  <div id="measure"></div>
+  <div id="drop"><div class="k">✓ TASK COMPLETED</div><div class="m" id="dropMsg"></div></div>
 </div>
 
 <script>
@@ -87,12 +111,12 @@ var SERVER = '';
   var server = (qs.get('server') || SERVER || (location.protocol.indexOf('http') === 0 ? location.origin : '')).replace(/\/+$/, '');
   var PAGE_MS = Math.max(4, +(qs.get('page') || 10)) * 1000;
   var ROWS = 6;                  // events per list page
-  var BUDGET = 560;              // px available for checklist lines on one detail page
-  var ITEM_H = 64, SUB_H = 46;
+  var ANIM_MS = 10000;           // how long a task-completed moment holds the screen
   var $ = function (s) { return document.querySelector(s); };
+
   // Tomorrow font: use it if the display already has it installed, otherwise load the copy on the Pi.
   (function () {
-    var w = { Regular: 400, Medium: 500, Bold: 700, ExtraBold: 800, Black: 900 }, css = '';
+    var w = { Regular: 400, Medium: 500, SemiBold: 600, Bold: 700, ExtraBold: 800, Black: 900 }, css = '';
     Object.keys(w).forEach(function (n) {
       css += "@font-face{font-family:'Tomorrow';font-weight:" + w[n] + ";font-style:normal;font-display:block;" +
              "src:local('Tomorrow " + n + "'),local('Tomorrow-" + n + "')," +
@@ -100,7 +124,8 @@ var SERVER = '';
     });
     var st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
   })();
-  var S = { events: [], ev: 0, pages: [], pg: 0, ok: false, err: '' };
+
+  var S = { events: [], ev: 0, pages: [], pg: 0, ok: false, err: '', anim: null, queue: [], known: null, lastFlip: Date.now() };
 
   function fit() {
     var s = Math.min(window.innerWidth / 1920, window.innerHeight / 1080), tv = $('#tv');
@@ -112,7 +137,6 @@ var SERVER = '';
 
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function clock(ts) { return new Date(ts * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).toLowerCase(); }
-  // Shrink a single-line element's font until it fits its width.
   function shrink(el, max, min) {
     var size = max; el.style.fontSize = size + 'px';
     while (el.scrollWidth > el.clientWidth && size > min) { size -= 2; el.style.fontSize = size + 'px'; }
@@ -123,40 +147,61 @@ var SERVER = '';
     return '<div class="dots">' + h + '</div>';
   }
 
-  // ---- detail pages for one event: details page, then each checklist split to fit ----
+  // ---- checklist item markup ----
+  function subHtml(it) {
+    if (!(it.by || it.at)) return '';
+    return '<div class="sub">- Completed' + (it.by ? ' by ' + esc(it.by) : '') + (it.at ? ' at ' + clock(it.at) : '') +
+           (it.crew ? ' (+' + it.crew + ' Crew Credit' + (it.crew === 1 ? '' : 's') + ')' : '') + '</div>';
+  }
+  function itemHtml(it, pending) {
+    var done = it.done && !pending;
+    return '<div class="it' + (done ? ' done' : '') + '" data-id="' + esc(it.id) + '"><span class="box">' + (done ? '✓' : '') +
+           '</span><span class="tx">' + esc(it.name) + '</span></div>' + (done ? subHtml(it) : '');
+  }
+  function secHtml(cl, part, parts, pendingId) {
+    var done = cl.items.filter(function (i) { return i.done && i.id !== pendingId; }).length;
+    return '<div class="sec">' + esc(cl.name) + ' <span>(' + (parts > 1 ? part + '/' + parts : done + '/' + cl.items.length + ' done') + ')</span></div>';
+  }
+
+  // ---- detail pages: details page, then each checklist split by measured height ----
   function buildPages(ev) {
     var pages = [];
     if (!ev) return [{ k: 'empty' }];
     if (ev.manager || ev.desc) pages.push({ k: 'details' });
+    var m = $('#measure'), body = $('#dBody');
+    var avail = body.clientHeight - 26 - 8;
     ev.checklists.forEach(function (cl) {
       if (!cl.items.length) return;
+      m.innerHTML = secHtml(cl, 1, 2);
+      var budget = avail - m.offsetHeight - 6;
       var chunks = [], cur = [], used = 0;
       cl.items.forEach(function (it) {
-        var h = ITEM_H + (it.done && (it.by || it.at) ? SUB_H : 0);
-        if (cur.length && used + h > BUDGET) { chunks.push(cur); cur = []; used = 0; }
+        m.innerHTML = itemHtml(Object.assign({}, it, it.done ? {} : { by: '', at: 0 }), false);
+        var h = m.offsetHeight;
+        if (cur.length && used + h > budget) { chunks.push(cur); cur = []; used = 0; }
         cur.push(it); used += h;
       });
       if (cur.length) chunks.push(cur);
       chunks.forEach(function (items, i) { pages.push({ k: 'check', cl: cl, part: i + 1, parts: chunks.length, items: items }); });
     });
+    m.innerHTML = '';
     if (!pages.length) pages.push({ k: 'none' });
     return pages;
   }
 
   function renderList() {
     var n = S.events.length, start = Math.floor(S.ev / ROWS) * ROWS, html = '';
-    for (var i = start; i < start + ROWS; i++) {
+    for (var i = start; i < Math.min(n, start + ROWS); i++) {
       var e = S.events[i];
-      html += e
-        ? '<div class="row' + (i === S.ev ? ' on' : '') + '"><div class="nm">' + esc(e.name) + '</div><div class="tm">' + esc(e.range) + '</div></div>'
-        : '<div class="row blank"></div>';
+      html += '<div class="row' + (e.theme ? ' ' + e.theme : '') + (i === S.ev ? ' on' : '') + '"><div class="nm">' + esc(e.name) +
+              '</div><div class="tm">' + esc(e.range) + '</div></div>';
     }
     $('#rows').innerHTML = html;
-    document.querySelectorAll('.row .nm').forEach(function (el) { shrink(el, 56, 30); });
+    document.querySelectorAll('.row .nm').forEach(function (el) { shrink(el, 54, 30); });
     $('#listDots').innerHTML = dots(Math.ceil(n / ROWS), Math.floor(S.ev / ROWS));
   }
 
-  function renderDetail() {
+  function renderDetail(pendingId) {
     var ev = S.events[S.ev], pg = S.pages[S.pg] || { k: 'empty' };
     if (!ev) {
       $('#dName').textContent = 'No events today';
@@ -175,15 +220,8 @@ var SERVER = '';
           (ev.manager ? '<div class="em">Event Manager: ' + esc(ev.manager) + '</div>' : '') +
           (ev.desc ? '<div class="desc">' + esc(ev.desc) + '</div>' : '');
     } else if (pg.k === 'check') {
-      var done = pg.cl.items.filter(function (i) { return i.done; }).length;
-      b = '<div class="sec">' + esc(pg.cl.name) + ' <span>(' + (pg.parts > 1 ? pg.part + '/' + pg.parts : done + '/' + pg.cl.items.length + ' done') + ')</span></div>';
-      pg.items.forEach(function (it) {
-        b += '<div class="it' + (it.done ? ' done' : '') + '"><span class="box">' + (it.done ? '✓' : '') + '</span>' + esc(it.name) + '</div>';
-        if (it.done && (it.by || it.at)) {
-          b += '<div class="sub">- Completed' + (it.by ? ' by ' + esc(it.by) : '') + (it.at ? ' at ' + clock(it.at) : '') +
-               (it.crew ? ' (+' + it.crew + ' Crew Credit' + (it.crew === 1 ? '' : 's') + ')' : '') + '</div>';
-        }
-      });
+      b = secHtml(pg.cl, pg.part, pg.parts, pendingId);
+      pg.items.forEach(function (it) { b += itemHtml(it, it.id === pendingId); });
     } else {
       b = '<div class="sec">Event Details</div><div class="none">No details or checklists on this card yet.</div>';
     }
@@ -191,26 +229,78 @@ var SERVER = '';
     $('#detDots').innerHTML = dots(S.pages.length, S.pg);
   }
 
-  function render() { renderList(); renderDetail(); }
+  function render(pendingId) { renderList(); renderDetail(pendingId); }
+
+  // ---- task-completed moment: drop-down, flip to the item's page, check it off ----
+  function findItem(itemId) {
+    for (var e = 0; e < S.events.length; e++)
+      for (var c = 0; c < S.events[e].checklists.length; c++)
+        for (var i = 0; i < S.events[e].checklists[c].items.length; i++)
+          if (S.events[e].checklists[c].items[i].id === itemId) return { ev: e, item: S.events[e].checklists[c].items[i] };
+    return null;
+  }
+  function playNext() {
+    if (S.anim || !S.queue.length) return;
+    var id = S.queue.shift(), f = findItem(id);
+    if (!f) return playNext();
+    S.anim = { id: id };
+    S.ev = f.ev;
+    S.pages = buildPages(S.events[S.ev]);
+    S.pg = Math.max(0, S.pages.findIndex(function (p) { return p.k === 'check' && p.items.some(function (i) { return i.id === id; }); }));
+    render(id);                                        // shown unchecked first
+    var ev = S.events[S.ev];
+    $('#dropMsg').textContent = (f.item.by ? f.item.by + ' · ' : '') + f.item.name + ' · ' + ev.name;
+    $('#drop').classList.add('show');
+    setTimeout(function () {                           // check it off
+      var row = document.querySelector('.it[data-id="' + id.replace(/"/g, '') + '"]');
+      if (!row) return;
+      row.classList.add('done', 'pop', 'flash');
+      row.querySelector('.box').textContent = '✓';
+      var pg = S.pages[S.pg], sec = document.querySelector('#dBody .sec');
+      if (pg && pg.k === 'check' && sec) sec.outerHTML = secHtml(pg.cl, pg.part, pg.parts);
+      var sub = subHtml(f.item);
+      if (sub) { row.insertAdjacentHTML('afterend', sub); row.nextElementSibling.classList.add('fadein'); }
+    }, 1600);
+    setTimeout(function () { $('#drop').classList.remove('show'); }, ANIM_MS - 1200);
+    setTimeout(function () {
+      S.anim = null; S.lastFlip = Date.now();
+      if (S.pendingRes) { var r = S.pendingRes; S.pendingRes = null; apply(r); }
+      playNext();
+    }, ANIM_MS);
+  }
+
+  function apply(res) {
+    var cur = S.events[S.ev] && S.events[S.ev].id;
+    S.events = (res && res.events) || [];
+    S.ok = !!(res && res.ok); S.err = (res && !res.ok && res.error) || '';
+    // Spot items that just got checked (not on the first load).
+    var now = {};
+    S.events.forEach(function (e) { e.checklists.forEach(function (c) { c.items.forEach(function (i) {
+      now[i.id] = i.done;
+      if (S.known && i.done && S.known[i.id] === false && S.queue.indexOf(i.id) < 0) S.queue.push(i.id);
+    }); }); });
+    S.known = now;
+    var idx = S.events.findIndex(function (e) { return e.id === cur; });
+    if (idx < 0) { S.ev = 0; S.pg = 0; } else S.ev = idx;
+    S.pages = buildPages(S.events[S.ev]);
+    if (S.pg >= S.pages.length) S.pg = 0;
+    render();
+    playNext();
+  }
 
   function load() {
     fetch(server + '/api/work/events', { cache: 'no-store' })
       .then(function (r) { return r.json(); })
       .then(function (res) {
-        var cur = S.events[S.ev] && S.events[S.ev].id;
-        S.events = (res && res.events) || [];
-        S.ok = !!(res && res.ok); S.err = (res && !res.ok && res.error) || '';
-        var idx = S.events.findIndex(function (e) { return e.id === cur; });
-        if (idx < 0) { S.ev = 0; S.pg = 0; } else S.ev = idx;
-        S.pages = buildPages(S.events[S.ev]);
-        if (S.pg >= S.pages.length) S.pg = 0;
-        render();
+        if (S.anim) { S.pendingRes = res; return; }   // don't interrupt a check-off moment
+        apply(res);
       })
-      .catch(function () { S.err = 'Can’t reach ' + server; render(); });
+      .catch(function () { if (!S.events.length) { S.err = 'Can’t reach ' + server; render(); } });
   }
 
   function advance() {
-    if (!S.events.length) return;
+    if (S.anim || !S.events.length || Date.now() - S.lastFlip < PAGE_MS - 200) return;
+    S.lastFlip = Date.now();
     S.pg++;
     if (S.pg >= S.pages.length) {
       S.pg = 0;
@@ -223,13 +313,14 @@ var SERVER = '';
   function fitTabs() { shrink($('#tabL'), 64, 36); shrink($('#tabR'), 64, 36); }
   fitTabs();
   if (document.fonts && document.fonts.load) {
-    Promise.all([document.fonts.load("900 64px Tomorrow"), document.fonts.load("800 56px Tomorrow"), document.fonts.load("400 42px Tomorrow")])
-      .then(function () { fitTabs(); render(); }).catch(function () {});
+    Promise.all([document.fonts.load("700 64px Tomorrow"), document.fonts.load("600 54px Tomorrow"), document.fonts.load("400 42px Tomorrow")])
+      .then(function () { fitTabs(); S.pages = buildPages(S.events[S.ev]); if (S.pg >= S.pages.length) S.pg = 0; if (!S.anim) render(); })
+      .catch(function () {});
   }
   if (!server) { $('#dName').textContent = 'Set the server address'; return; }
   load();
-  setInterval(load, 60000);
-  setInterval(advance, PAGE_MS);
+  setInterval(load, 15000);
+  setInterval(advance, 500);
   setTimeout(function () { location.reload(); }, 6 * 3600 * 1000);
 })();
 </script>

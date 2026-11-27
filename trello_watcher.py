@@ -130,6 +130,16 @@ def lookup_member(username):
     return {"id": m["id"], "username": m.get("username", username), "fullName": m.get("fullName", "")}
 
 
+def event_theme(card_labels, title=""):
+    """Color theme for the Today's Events page: 'sparkman', 'concert', or None (default blue)."""
+    text = " ".join((l.get("name") or "") for l in (card_labels or [])).lower() + " " + (title or "").lower()
+    if "sparkman" in text:
+        return "sparkman"
+    if "concert" in text:
+        return "concert"
+    return None
+
+
 def event_from_labels(card_labels):
     for lab in card_labels or []:
         n = (lab.get("name") or "").lower()
@@ -196,7 +206,8 @@ def todays_cards():
                             "time": dt.strftime("%I:%M%p").lstrip("0").lower(),
                             "range": time_range(cd.get("name", ""), dt),
                             "total": bd.get("checkItems", 0), "done": bd.get("checkItemsChecked", 0),
-                            "complete": bool(cd.get("dueComplete")), "event": event_from_labels(cd.get("labels"))})
+                            "complete": bool(cd.get("dueComplete")), "event": event_from_labels(cd.get("labels")),
+                            "theme": event_theme(cd.get("labels"), cd.get("name", ""))})
         out.sort(key=lambda x: x["due"])
         _today_cache.update(at=time.time(), day=today, cards=out)
         return out
@@ -236,12 +247,31 @@ def _event_details(cd):
     manager = re.sub(r"[*_`]", "", m.group(1)).strip() if m else ""
     if m:
         desc = desc[:m.start()] + desc[m.end():]
+    # Who checked each item, from the card's history (covers items checked before the watcher logged them).
+    hist = {}
+    try:
+        for a in trello_get(f"/cards/{cd['id']}/actions", filter="updateCheckItemStateOnCard", limit=1000,
+                            memberCreator="true", memberCreator_fields="fullName,username"):
+            ci = (a.get("data") or {}).get("checkItem") or {}
+            if ci.get("id") and ci["id"] not in hist:            # newest first: keep the latest change
+                mc = a.get("memberCreator") or {}
+                when = datetime.fromisoformat(a["date"].replace("Z", "+00:00")).timestamp() if a.get("date") else None
+                hist[ci["id"]] = {"state": ci.get("state"), "mid": a.get("idMemberCreator"),
+                                  "name": mc.get("fullName") or mc.get("username") or "", "at": when}
+    except Exception:
+        pass
     lists = []
     for cl in sorted(full.get("checklists") or [], key=lambda x: x.get("pos", 0)):
-        items = [{"id": it["id"], "name": clean_name(it.get("name", "")), "done": it.get("state") == "complete"}
-                 for it in sorted(cl.get("checkItems") or [], key=lambda x: x.get("pos", 0))]
+        items = []
+        for it in sorted(cl.get("checkItems") or [], key=lambda x: x.get("pos", 0)):
+            row = {"id": it["id"], "name": clean_name(it.get("name", "")), "done": it.get("state") == "complete",
+                   "crew_tag": parse_rewards(it.get("name", ""), [])["crew"]}
+            h = hist.get(it["id"])
+            if row["done"] and h and h["state"] == "complete":
+                row.update(t_mid=h["mid"], t_by=h["name"], t_at=h["at"])
+            items.append(row)
         lists.append({"name": cl.get("name") or "Checklist", "items": items})
-    return {"id": cd["id"], "name": cd["name"], "range": cd["range"], "manager": manager,
+    return {"id": cd["id"], "name": cd["name"], "range": cd["range"], "manager": manager, "theme": cd.get("theme"),
             "desc": clean_desc(desc), "checklists": lists}
 
 
@@ -268,7 +298,8 @@ def todays_events(c):
                     _events_cache["by_id"][cd["id"]] = ev
                 except Exception:
                     ev = _events_cache["by_id"].get(cd["id"]) or {
-                        "id": cd["id"], "name": cd["name"], "range": cd["range"], "manager": "", "desc": "", "checklists": []}
+                        "id": cd["id"], "name": cd["name"], "range": cd["range"], "manager": "", "desc": "",
+                        "checklists": [], "theme": cd.get("theme")}
                 events.append(ev)
             _events_cache.update(at=time.time(), events=events)
     # Who completed each item comes from the watcher's own log (fresh on every request).
@@ -281,6 +312,15 @@ def todays_events(c):
                     r = c.execute("SELECT player_name, created, crew FROM checkitem_log WHERE item_id=?", (it["id"],)).fetchone()
                     if r:
                         it.update(by=r[0] or "", at=r[1], crew=r[2] or 0)
+                    elif it.get("t_mid") or it.get("t_by"):
+                        # Not in the watcher's log: use the card history. Show a reward only if one was paid.
+                        p = c.execute("SELECT p.name FROM player_trello_links l JOIN players p ON p.id=l.player_id "
+                                      "WHERE l.trello_member_id=?", (it.get("t_mid"),)).fetchone() if it.get("t_mid") else None
+                        paid = c.execute("SELECT 1 FROM processed_rewards WHERE reward_id=?", ("trello:" + it["id"],)).fetchone()
+                        it.update(by=(p[0] if p else it.get("t_by", "")), at=it.get("t_at"),
+                                  crew=(it.get("crew_tag", 1) if paid else 0))
+                for k in ("t_mid", "t_by", "t_at", "crew_tag"):
+                    it.pop(k, None)
         out.append(ev)
     return out
 
