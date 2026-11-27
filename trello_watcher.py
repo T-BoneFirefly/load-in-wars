@@ -7,12 +7,15 @@ Started automatically by progression.seed() when TRELLO_KEY and TRELLO_TOKEN are
 needs no changes. Settings (environment variables in the systemd service file):
   TRELLO_KEY, TRELLO_TOKEN   required
   TRELLO_BOARDS              comma-separated board IDs (defaults: Events Calendar, Project Tracker)
+  TRELLO_EVENTS_BOARD        board used for the Today's Events page (default: Events Calendar)
   TRELLO_POLL                seconds between checks (default 60)
   TRELLO_EVENT_KEYWORDS      label keyword -> token type, e.g. "hockey=hockey,concert=concert"
+  TRELLO_IPV4                1 (default) = connect to Trello over IPv4 only; 0 = let the system choose
 """
 import json
 import os
 import re
+import socket
 import sqlite3
 import threading
 import time
@@ -29,6 +32,7 @@ KEY = os.environ.get("TRELLO_KEY", "").strip()
 TOKEN = os.environ.get("TRELLO_TOKEN", "").strip()
 BOARDS = [b.strip() for b in os.environ.get(
     "TRELLO_BOARDS", "642c224ac374093cf6b7f8e8,642844ac01551ff0f32d8cd8").split(",") if b.strip()]
+EVENTS_BOARD = os.environ.get("TRELLO_EVENTS_BOARD", "642c224ac374093cf6b7f8e8").strip()
 POLL = max(15, int(os.environ.get("TRELLO_POLL", "60")))
 KEYWORDS = {}
 for pair in os.environ.get("TRELLO_EVENT_KEYWORDS", "hockey=hockey,concert=concert").split(","):
@@ -44,6 +48,20 @@ TAG_RE = re.compile(r"\[(reward|crew|unlock|secret)(?::([^\]=\s]+))?(?:=(\d+))?\
 STATUS = {"enabled": bool(KEY and TOKEN), "boards": BOARDS, "last_poll": None, "last_error": None, "processed": 0}
 _started = False
 
+# ---------------- network: IPv4 for Trello (avoids slow/broken IPv6 routes on some networks) ----------------
+_TRELLO_HOST = urllib.parse.urlparse(API).hostname or ""
+if os.environ.get("TRELLO_IPV4", "1") != "0" and _TRELLO_HOST:
+    _orig_getaddrinfo = socket.getaddrinfo
+
+    def _ipv4_for_trello(host, *args, **kwargs):
+        res = _orig_getaddrinfo(host, *args, **kwargs)
+        if host == _TRELLO_HOST:
+            v4 = [r for r in res if r[0] == socket.AF_INET]
+            return v4 or res
+        return res
+
+    socket.getaddrinfo = _ipv4_for_trello
+
 
 # ---------------- schema (called from progression.seed) ----------------
 def ensure_schema(c):
@@ -55,6 +73,8 @@ def ensure_schema(c):
         CREATE TABLE IF NOT EXISTS work_feed(
           id INTEGER PRIMARY KEY, created REAL, kind TEXT, card TEXT, item TEXT,
           player_name TEXT, rewards TEXT);
+        CREATE TABLE IF NOT EXISTS checkitem_log(
+          item_id TEXT PRIMARY KEY, player_name TEXT, created REAL, crew INTEGER);
     """)
     for name, need in MAPS:
         c.execute("INSERT OR IGNORE INTO map_unlocks(map_name, unlocked, unlocked_at) VALUES(?,0,NULL)", (name,))
@@ -73,10 +93,20 @@ def start():
 
 # ---------------- Trello REST ----------------
 def trello_get(path, **params):
+    """GET from Trello, retrying up to 3 times on network errors (timeouts, dropped handshakes)."""
     params.update(key=KEY, token=TOKEN)
     url = f"{API}{path}?{urllib.parse.urlencode(params)}"
-    with urllib.request.urlopen(url, timeout=20) as r:
-        return json.loads(r.read())
+    last = None
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(url, timeout=25) as r:
+                return json.loads(r.read())
+        except urllib.error.HTTPError:
+            raise                      # Trello answered (401, 404...): retrying won't help
+        except (urllib.error.URLError, socket.timeout, TimeoutError, ConnectionError, OSError) as e:
+            last = e
+            time.sleep(1.5 * (attempt + 1))
+    raise last
 
 
 _members_cache = {"at": 0, "list": []}
@@ -100,20 +130,167 @@ def lookup_member(username):
     return {"id": m["id"], "username": m.get("username", username), "fullName": m.get("fullName", "")}
 
 
+def event_from_labels(card_labels):
+    for lab in card_labels or []:
+        n = (lab.get("name") or "").lower()
+        for kw, tt in KEYWORDS.items():
+            if kw in n:
+                return tt
+    return None
+
+
+# Events Calendar titles start with "MM/DD/YYYY 7:00pm - 10:00pm"; displays show the time separately.
+DATE_PREFIX = re.compile(r"^\s*\d{1,2}/\d{1,2}(?:/\d{2,4})?\s+\d{1,2}(?::\d{2})?\s*[ap]m"
+                         r"(?:\s*-\s*\d{1,2}(?::\d{2})?\s*[ap]m)?\s*[-–:·]?\s*", re.I)
+TIME_PREFIX = re.compile(r"^\s*\d{1,2}/\d{1,2}(?:/\d{2,4})?\s+(\d{1,2}(?::\d{2})?\s*[ap]m)"
+                         r"(?:\s*-\s*(\d{1,2}(?::\d{2})?\s*[ap]m))?", re.I)
+
+
+def short_title(name):
+    return DATE_PREFIX.sub("", name or "").strip() or (name or "")
+
+
+def _fmt_time(t):
+    m = re.match(r"(\d{1,2})(?::(\d{2}))?\s*([ap]m)", t.strip(), re.I)
+    if not m:
+        return t
+    return f"{int(m.group(1))}:{m.group(2) or '00'} {m.group(3).lower()}"
+
+
+def time_range(name, due_dt=None):
+    """'9:00 am - 10:00 am' from the title, or the due time if the title has none."""
+    m = TIME_PREFIX.match(name or "")
+    if m:
+        a = _fmt_time(m.group(1))
+        return a + (f" - {_fmt_time(m.group(2))}" if m.group(2) else "")
+    if due_dt:
+        return due_dt.strftime("%I:%M %p").lstrip("0").lower()
+    return ""
+
+
+def _local_due(cd):
+    if not cd.get("due"):
+        return None
+    return datetime.fromisoformat(cd["due"].replace("Z", "+00:00")).astimezone()
+
+
+_today_cache = {"at": 0, "day": None, "cards": []}
+
+
+def todays_cards():
+    """Cards due today (Pi's local time) on the watched boards, with checklist progress. Cached 2 minutes.
+    If Trello can't be reached, the last good list for today is returned instead of an error."""
+    today = datetime.now().astimezone().date()
+    if _today_cache["day"] == today and time.time() - _today_cache["at"] < 120:
+        return _today_cache["cards"]
+    try:
+        out = []
+        for b in BOARDS:
+            for cd in trello_get(f"/boards/{b}/cards", fields="name,due,dueComplete,badges,labels"):
+                dt = _local_due(cd)
+                if not dt or dt.date() != today:
+                    continue
+                bd = cd.get("badges") or {}
+                out.append({"id": cd.get("id"), "board": b, "title": cd.get("name", ""),
+                            "name": short_title(cd.get("name", "")), "due": dt.isoformat(),
+                            "time": dt.strftime("%I:%M%p").lstrip("0").lower(),
+                            "range": time_range(cd.get("name", ""), dt),
+                            "total": bd.get("checkItems", 0), "done": bd.get("checkItemsChecked", 0),
+                            "complete": bool(cd.get("dueComplete")), "event": event_from_labels(cd.get("labels"))})
+        out.sort(key=lambda x: x["due"])
+        _today_cache.update(at=time.time(), day=today, cards=out)
+        return out
+    except Exception:
+        if _today_cache["day"] == today:
+            _today_cache["at"] = time.time() - 90   # try again in ~30 seconds
+            return _today_cache["cards"]
+        raise
+
+
+# ---------------- Today's Events page ----------------
+EM_RE = re.compile(r"^\s*[*_#>\-\s]*(?:event\s*manager|event\s*mgr|em)\s*[*_]*\s*[:\-–]\s*(.+?)\s*[*_]*\s*$", re.I | re.M)
+
+
+def clean_desc(text):
+    """Trello markdown -> plain text suitable for a TV."""
+    t = text or ""
+    t = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", t)              # images
+    t = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", t)           # [text](url) -> text
+    t = re.sub(r"https?://\S+", "", t)                        # bare links
+    t = re.sub(r"[*_`~]{1,3}", "", t)                         # bold/italic/code markers
+    t = re.sub(r"^\s*#{1,6}\s*", "", t, flags=re.M)           # headings
+    t = re.sub(r"^\s*[-*+]\s+", "• ", t, flags=re.M)          # bullets
+    t = re.sub(r"[ \t]+\n", "\n", t)
+    t = re.sub(r"\n{3,}", "\n\n", t)
+    return t.strip()
+
+
+_events_cache = {"at": 0, "day": None, "events": [], "by_id": {}}
+
+
+def _event_details(cd):
+    full = trello_get(f"/cards/{cd['id']}", fields="name,desc", checklists="all",
+                      checklist_fields="name,pos", checkItem_fields="name,state,pos")
+    desc = full.get("desc") or ""
+    m = EM_RE.search(desc)
+    manager = re.sub(r"[*_`]", "", m.group(1)).strip() if m else ""
+    if m:
+        desc = desc[:m.start()] + desc[m.end():]
+    lists = []
+    for cl in sorted(full.get("checklists") or [], key=lambda x: x.get("pos", 0)):
+        items = [{"id": it["id"], "name": clean_name(it.get("name", "")), "done": it.get("state") == "complete"}
+                 for it in sorted(cl.get("checkItems") or [], key=lambda x: x.get("pos", 0))]
+        lists.append({"name": cl.get("name") or "Checklist", "items": items})
+    return {"id": cd["id"], "name": cd["name"], "range": cd["range"], "manager": manager,
+            "desc": clean_desc(desc), "checklists": lists}
+
+
+def todays_events(c):
+    """Events Calendar cards due today, with description, event manager and checklists. Cached 60 seconds.
+    A card that fails to load keeps its last good details (or shows name/time only)."""
+    today = datetime.now().astimezone().date()
+    if _events_cache["day"] != today:
+        _events_cache.update(day=today, at=0, events=[], by_id={})
+    if time.time() - _events_cache["at"] >= 60:
+        try:
+            cards = todays_cards()
+        except Exception:
+            if not _events_cache["events"]:
+                raise
+            cards = None
+        if cards is not None:
+            events = []
+            for cd in cards:
+                if EVENTS_BOARD and cd["board"] != EVENTS_BOARD:
+                    continue
+                try:
+                    ev = _event_details(cd)
+                    _events_cache["by_id"][cd["id"]] = ev
+                except Exception:
+                    ev = _events_cache["by_id"].get(cd["id"]) or {
+                        "id": cd["id"], "name": cd["name"], "range": cd["range"], "manager": "", "desc": "", "checklists": []}
+                events.append(ev)
+            _events_cache.update(at=time.time(), events=events)
+    # Who completed each item comes from the watcher's own log (fresh on every request).
+    out = []
+    for ev in _events_cache["events"]:
+        ev = json.loads(json.dumps(ev))
+        for cl in ev["checklists"]:
+            for it in cl["items"]:
+                if it["done"]:
+                    r = c.execute("SELECT player_name, created, crew FROM checkitem_log WHERE item_id=?", (it["id"],)).fetchone()
+                    if r:
+                        it.update(by=r[0] or "", at=r[1], crew=r[2] or 0)
+        out.append(ev)
+    return out
+
+
 # ---------------- rewards ----------------
 def parse_rewards(item_name, card_labels):
     """Return {'tokens': {type: n}, 'crew': n, 'unlocks': [ids], 'secrets': [ids], 'event': type|None}."""
     tokens = {"universal": 1}
     crew = 1
-    event = None
-    for lab in card_labels:
-        n = (lab.get("name") or "").lower()
-        for kw, tt in KEYWORDS.items():
-            if kw in n:
-                event = tt
-                break
-        if event:
-            break
+    event = event_from_labels(card_labels)
     if event:
         tokens[event] = tokens.get(event, 0) + 1
     unlocks, secrets = [], []
@@ -189,7 +366,8 @@ def process_completion(c, a, card_labels):
     now = time.time()
     r = parse_rewards(ci.get("name", ""), card_labels)
     item = clean_name(ci.get("name", ""))
-    label = f"{item} ({card.get('name', '')})"
+    cname = short_title(card.get("name", ""))
+    label = f"{item} ({cname})"
     mid = a.get("idMemberCreator")
     mc = a.get("memberCreator") or {}
     link = c.execute("SELECT player_id FROM player_trello_links WHERE trello_member_id=?", (mid,)).fetchone() if mid else None
@@ -197,17 +375,19 @@ def process_completion(c, a, card_labels):
     add_crew(c, r["crew"], now)
     if link:
         pid = link[0]
-        text = apply_personal(c, pid, r, label)
+        apply_personal(c, pid, r, label)
         pname = c.execute("SELECT name FROM players WHERE id=?", (pid,)).fetchone()[0]
     elif mid:
         c.execute("INSERT INTO pending_rewards(trello_member_id, trello_username, payload, description, created) "
                   "VALUES(?,?,?,?,?)", (mid, mc.get("username", ""), json.dumps(r), label, now))
-        pid, pname, text = None, mc.get("fullName") or mc.get("username") or "Someone", ""
+        pid, pname = None, mc.get("fullName") or mc.get("username") or "Someone"
     else:
-        pid, pname, text = None, "", ""
+        pid, pname = None, ""
     c.execute("INSERT INTO processed_rewards(reward_id, player_id, created) VALUES(?,?,?)", (rid, pid, now))
+    c.execute("INSERT OR REPLACE INTO checkitem_log(item_id, player_name, created, crew) VALUES(?,?,?,?)",
+              (ci["id"], pname, now, r["crew"]))
     c.execute("INSERT INTO work_feed(created, kind, card, item, player_name, rewards) VALUES(?,?,?,?,?,?)",
-              (now, "check", card.get("name", ""), item, pname,
+              (now, "check", cname, item, pname,
                ((describe(r) + ", ") if mid else "") +
                (f"+{r['crew']} Crew Credit{'s' if r['crew'] != 1 else ''}" if r["crew"] else "")))
     return True
@@ -251,6 +431,8 @@ def poll_once(c):
                 new += 1
         newest = max(a.get("date", "") for a in actions)
         c.execute("UPDATE trello_state SET since=? WHERE board=?", (newest, board))
+    if new:
+        _events_cache["at"] = 0   # refresh the Today's Events page right away
     return new
 
 
@@ -283,8 +465,8 @@ def crew_summary(c):
         r = c.execute("SELECT unlocked FROM map_unlocks WHERE map_name=?", (name,)).fetchone()
         maps.append({"name": name, "needed": need, "unlocked": bool(r and r[0])})
     nxt = next((m for m in maps if not m["unlocked"]), None)
-    feed = [{"created": r[0], "kind": r[1], "card": r[2], "item": r[3], "player": r[4], "rewards": r[5]}
-            for r in c.execute("SELECT created, kind, card, item, player_name, rewards FROM work_feed "
+    feed = [{"created": r[0], "kind": r[1], "card": r[2], "item": r[3], "player": r[4], "rewards": r[5], "id": r[6]}
+            for r in c.execute("SELECT created, kind, card, item, player_name, rewards, id FROM work_feed "
                                "ORDER BY created DESC LIMIT 20")]
     return {"credits": total, "maps": maps, "next": nxt, "feed": feed}
 
@@ -325,6 +507,22 @@ def handle(handler, method, parts, c):
     if method == "GET" and p0 == "crew":          # public: crew progress + recent work feed
         return crew_summary(c)
 
+    if method == "GET" and p0 == "work" and sub == "today":   # public: today's cards for the observer
+        if not STATUS["enabled"]:
+            return {"ok": False, "cards": []}
+        try:
+            return {"ok": True, "cards": todays_cards()}
+        except Exception as e:
+            return {"ok": False, "error": f"{type(e).__name__}: {e}", "cards": []}
+
+    if method == "GET" and p0 == "work" and sub == "events":  # public: Today's Events page
+        if not STATUS["enabled"]:
+            return {"ok": False, "events": [], "error": "Trello isn't set up on the server yet"}
+        try:
+            return {"ok": True, "events": todays_events(c)}
+        except Exception as e:
+            return {"ok": False, "error": f"{type(e).__name__}: {e}", "events": []}
+
     if p0 == "trello":
         me = handler.me(c)
         if method == "GET" and sub == "link":
@@ -345,7 +543,7 @@ def handle(handler, method, parts, c):
         if method == "POST" and sub == "unlink":
             c.execute("DELETE FROM player_trello_links WHERE player_id=?", (me["id"],))
             return {"ok": True, "message": "Trello account unlinked"}
-        if sub in ("status", "admin_link") and not P.is_admin(me):
+        if sub in ("status", "admin_link", "test_feed") and not P.is_admin(me):
             return {"ok": False, "error": "Admins only"}
         if method == "GET" and sub == "status":
             links = [{"player": r[0], "username": r[1]} for r in c.execute(
@@ -353,6 +551,16 @@ def handle(handler, method, parts, c):
             pending = [{"username": r[0], "count": r[1]} for r in c.execute(
                 "SELECT trello_username, COUNT(*) FROM pending_rewards GROUP BY trello_member_id")]
             return dict(STATUS, links=links, pending=pending)
+        if method == "POST" and sub == "test_feed":
+            kind = str(handler.body().get("kind", "check"))
+            now = time.time()
+            if kind == "map":
+                c.execute("INSERT INTO work_feed(created, kind, card, item, player_name, rewards) VALUES(?,?,?,?,?,?)",
+                          (now, "map", "", "Test Arena", "", "Crew unlocked the Test Arena arena (test)"))
+            else:
+                c.execute("INSERT INTO work_feed(created, kind, card, item, player_name, rewards) VALUES(?,?,?,?,?,?)",
+                          (now, "check", "Load-In Wars", "Test highlight", me["name"], "+1 Universal, +1 Crew Credit"))
+            return {"ok": True, "message": "Test highlight sent. The observer shows it within about 15 seconds."}
         if method == "POST" and sub == "admin_link":
             b = handler.body()
             return link_player(c, int(b.get("player_id") or 0), str(b.get("username", "")), str(b.get("member_id", "")))
