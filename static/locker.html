@@ -15,6 +15,13 @@
   header .who { margin-left:auto; color:var(--dim); }
   main { padding:16px 18px; max-width:1200px; margin:0 auto; }
   .card { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px 16px; margin-bottom:14px; }
+  /* tokens + My Worm stay pinned to the top while the store scrolls */
+  .sticky { position:sticky; top:0; z-index:10; box-shadow:0 8px 20px rgba(0,0,0,.45); }
+  .topRow { display:flex; gap:16px; align-items:stretch; flex-wrap:wrap; }
+  .topRow .tokArea { flex:1; min-width:260px; }
+  .myWorm { flex:none; display:flex; flex-direction:column; align-items:center; }
+  .myWorm canvas { width:220px; height:150px; border-radius:8px; background:#14162a; display:block; border:1px solid var(--line); }
+  .myWorm small { color:var(--dim); text-transform:uppercase; letter-spacing:1px; margin-bottom:4px; }
   h2 { margin:0 0 10px; font-size:16px; text-transform:uppercase; letter-spacing:1px; color:var(--accent); }
   h3 { margin:14px 0 8px; font-size:13px; text-transform:uppercase; letter-spacing:1px; color:var(--dim); }
   button, select, input { background:#2a2d4a; color:var(--text); border:1px solid #3b3f66; border-radius:6px; padding:6px 12px; font:inherit; }
@@ -120,7 +127,7 @@ function itemHtml(it, mode) {
                 : `<button class="primary" data-equip="${it.id}">Equip</button>`;
   }
   const price = mode === 'store' ? `<span class="pill">${it.cost} ${CUR[it.currency]}</span>` : `<span class="pill">${CUR[it.currency]}</span>`;
-  const note = it.category === 'emote' ? '<div class="note">Plays in matches in an upcoming update.</div>' : '';
+  const note = it.category === 'emote' ? '<div class="note">Plays when you knock someone out or your team wins.</div>' : '';
   return `<div class="item ${it.owned || mode === 'inv' ? 'owned' : ''} ${eq ? 'eq' : ''}">
     <canvas data-pv="${it.id}" width="${PV_W}" height="${PV_H}" title="Preview"></canvas>
     <div class="name">${esc(it.name)}</div>
@@ -179,10 +186,34 @@ function drawPreview(pv, now) {
     drawShirt(c, p);
   }
 }
+
+// ---------- My Worm: the player's worm with everything they have equipped ----------
+const MW_W = 440, MW_H = 300, MW_S = 6, MW_BOX = { w: MW_W / MW_S, h: MW_H / MW_S }, MW_FEET = MW_BOX.h - 7;
+function myLook() {
+  const look = Object.assign({}, locker.equipped);
+  const t = locker.inventory.find(i => i.id === look.title);
+  if (t) look.title_text = t.name;
+  return look;
+}
+function drawMyWorm(now) {
+  const cv = $('#myWormCv'); if (!cv || !R || !R.paintWorm) return;
+  const c = cv.getContext('2d');
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  const g = c.createLinearGradient(0, 0, 0, MW_H); g.addColorStop(0, '#0b0c18'); g.addColorStop(1, '#1b1630');
+  c.fillStyle = g; c.fillRect(0, 0, MW_W, MW_H);
+  c.setTransform(MW_S, 0, 0, MW_S, 0, 0);
+  c.fillStyle = '#3a3d4f'; c.fillRect(0, MW_FEET, MW_BOX.w, MW_BOX.h - MW_FEET);
+  c.fillStyle = '#aab0c0'; c.fillRect(0, MW_FEET, MW_BOX.w, 0.6);
+  const face = Math.floor(now / 3000) % 2 ? -1 : 1;     // turns around every few seconds
+  R.paintWorm(c, { id: -1, name: me.name, team: 1, x: MW_BOX.w / 2, y: MW_FEET - 7, hp: 100, alive: true, face, hideName: true },
+              myLook(), now, false);
+}
+
 function pvFrame(now) {
   requestAnimationFrame(pvFrame);
   if (now - pvLast < 33) return;           // ~30 fps is plenty for previews
   pvLast = now;
+  if (locker) drawMyWorm(now);
   for (const pv of pvs) {
     if (!pv.cv.isConnected) continue;
     const r = pv.cv.getBoundingClientRect();
@@ -297,7 +328,7 @@ function render() {
   if (tab === 'admin' && !locker.is_admin) tab = 'store';
   let body = '';
   if (tab === 'store') {
-    body = '<p class="dim" style="margin-top:0">Previews show each item on its own, on a plain worm.</p>';
+    body = '<p class="dim" style="margin-top:0">Previews show each item on its own, on a plain worm. My Worm (top right) shows your current look.</p>';
     for (const cur of Object.keys(CUR)) {
       const items = store.items.filter(i => i.currency === cur);
       if (!items.length) continue;
@@ -333,7 +364,12 @@ function render() {
   }
   const keepPlayer = $('#aPlayer') && $('#aPlayer').value;
   $('#main').innerHTML = `
-    <div class="card"><h2>My Tokens</h2>${tokensHtml()}<p class="msg ${flash ? flash.cls : ''}" id="msg">${flash ? esc(flash.text) : ''}</p></div>
+    <div class="card sticky">
+      <div class="topRow">
+        <div class="tokArea"><h2>My Tokens</h2>${tokensHtml()}<p class="msg ${flash ? flash.cls : ''}" id="msg">${flash ? esc(flash.text) : ''}</p></div>
+        <div class="myWorm"><small>My Worm</small><canvas id="myWormCv" width="${MW_W}" height="${MW_H}" title="Your worm with everything you have equipped"></canvas></div>
+      </div>
+    </div>
     <div class="card">
       <div class="tabs">
         <button data-tab="store" class="${tab === 'store' ? 'on' : ''}">Store</button>
@@ -347,14 +383,17 @@ function render() {
   if (keepPlayer && $('#aPlayer')) $('#aPlayer').value = keepPlayer;
   flash = null;
   setupPreviews();
+  drawMyWorm(performance.now());
 }
 
 async function act(path, body, okText) {
+  const y = window.scrollY;
   try {
     const r = await api(path, body);
     flash = r.ok ? { cls: 'ok', text: r.message || okText } : { cls: 'err', text: r.error || 'Something went wrong' };
   } catch (e) { flash = { cls: 'err', text: e.message }; }
   await load();
+  window.scrollTo(0, y);      // stay where you were in the store
 }
 
 document.addEventListener('click', e => {
