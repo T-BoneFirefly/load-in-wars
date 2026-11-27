@@ -28,6 +28,7 @@ CATALOG = [
     ("hat_black", "Black Hard Hat", "hat", 5, "universal"),
     ("hat_neon", "Neon Green Hard Hat", "hat", 5, "universal"),
     ("hat_orange", "Safety Orange Hard Hat", "hat", 5, "universal"),
+    ("hat_locks", "Luscious Locks", "hat", 10, "universal"),
     ("eyes_safety", "Safety Glasses", "eyes", 5, "universal"),
     ("eyes_sunglasses", "Sunglasses", "eyes", 5, "universal"),
     ("eyes_angry", "Angry Eyes", "eyes", 5, "universal"),

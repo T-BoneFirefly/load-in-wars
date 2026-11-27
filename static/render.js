@@ -20,8 +20,29 @@
   const HARD_HATS = { hat_white: '#f2f2f2', hat_red: '#e0352b', hat_blue: '#2f6fd6', hat_black: '#1c1c22', hat_neon: '#7dff3a', hat_orange: '#ff7a1a' };
   const HELMETS = { hat_bolt_home: ['#002868', '#ffffff'], hat_bolt_away: ['#ffffff', '#002868'], hat_bolt_remix: ['#00a7b5', '#0b0b10'] };
 
+  // ---------- image cosmetics: static/cosmetics/<id>.png (256 x 256, 8 px per game unit, worm at center) ----------
+  const IMG = {};
+  function cosmeticImage(id) {
+    let e = IMG[id];
+    if (!e) {
+      e = IMG[id] = { img: new Image(), ok: false };
+      e.img.onload = () => { e.ok = true; };
+      e.img.src = API + '/cosmetics/' + encodeURIComponent(id) + '.png';
+    }
+    return e;
+  }
+  function drawImageCosmetic(ctx, w, id) {
+    const e = cosmeticImage(id);
+    if (!e.ok) return false;                      // not loaded (yet): caller draws the default
+    ctx.save(); ctx.translate(w.x, w.y); ctx.scale(w.face || 1, 1);
+    ctx.drawImage(e.img, -16, -16, 32, 32);       // 256 px / 8 px per unit = 32 units
+    ctx.restore();
+    return true;
+  }
+
   function drawHat(ctx, w, id) {
     const f = w.face || 1;
+    if (id && !HELMETS[id] && !HARD_HATS[id] && id !== 'hat_thunderbug' && drawImageCosmetic(ctx, w, id)) return;
     if (HELMETS[id]) {                                   // Lightning helmet: fuller dome + bolt + visor
       const [shell, bolt] = HELMETS[id];
       ctx.fillStyle = shell; ctx.strokeStyle = 'rgba(0,0,0,.55)'; ctx.lineWidth = 1;
