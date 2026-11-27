@@ -1,14 +1,18 @@
 """Load-In Wars v4 - Trello watcher (read-only).
 
-Checks the watched boards about once a minute for checklist items that were just marked complete,
-then awards tokens / crew credits / cosmetics. It never writes anything to Trello.
+Two background threads talk to Trello; web requests never do, so a slow Trello can't hold up the game.
+  - Reward watcher: checks the watched boards about once a minute for checklist items that were just
+    marked complete, then awards tokens / crew credits / cosmetics.
+  - Display cache: refreshes today's cards, the Today's Events details, and the board member list.
+It never writes anything to Trello.
 
 Started automatically by progression.seed() when TRELLO_KEY and TRELLO_TOKEN are set, so server.py
 needs no changes. Settings (environment variables in the systemd service file):
   TRELLO_KEY, TRELLO_TOKEN   required
   TRELLO_BOARDS              comma-separated board IDs (defaults: Events Calendar, Project Tracker)
   TRELLO_EVENTS_BOARD        board used for the Today's Events page (default: Events Calendar)
-  TRELLO_POLL                seconds between checks (default 60)
+  TRELLO_POLL                seconds between reward checks (default 60)
+  TRELLO_REFRESH             seconds between display refreshes (default 60)
   TRELLO_EVENT_KEYWORDS      label keyword -> token type, e.g. "hockey=hockey,concert=concert"
   TRELLO_IPV4                1 (default) = connect to Trello over IPv4 only; 0 = let the system choose
 """
@@ -35,6 +39,8 @@ BOARDS = [b.strip() for b in os.environ.get(
     "TRELLO_BOARDS", "642c224ac374093cf6b7f8e8,642844ac01551ff0f32d8cd8").split(",") if b.strip()]
 EVENTS_BOARD = os.environ.get("TRELLO_EVENTS_BOARD", "642c224ac374093cf6b7f8e8").strip()
 POLL = max(15, int(os.environ.get("TRELLO_POLL", "60")))
+REFRESH = max(15, int(os.environ.get("TRELLO_REFRESH", "60")))
+MEMBERS_REFRESH = 300
 KEYWORDS = {}
 for pair in os.environ.get("TRELLO_EVENT_KEYWORDS", "hockey=hockey,concert=concert").split(","):
     if "=" in pair:
@@ -46,8 +52,10 @@ MAPS = [("Monster Jam", 100), ("Gymnastics", 250), ("Basketball", 500), ("Concer
 
 TAG_RE = re.compile(r"\[(reward|crew|unlock|secret)(?::([^\]=\s]+))?(?:=(\d+))?\]", re.I)
 
-STATUS = {"enabled": bool(KEY and TOKEN), "boards": BOARDS, "last_poll": None, "last_error": None, "processed": 0}
+STATUS = {"enabled": bool(KEY and TOKEN), "boards": BOARDS, "last_poll": None, "last_error": None, "processed": 0,
+          "last_refresh": None, "refresh_error": None}
 _started = False
+_refresh_now = threading.Event()      # set to ask the display cache to refresh right away
 
 # ---------------- network: IPv4 for Trello (avoids slow/broken IPv6 routes on some networks) ----------------
 _TRELLO_HOST = urllib.parse.urlparse(API).hostname or ""
@@ -83,16 +91,17 @@ def ensure_schema(c):
 
 
 def start():
-    """Start the background thread once (no-op without a key/token)."""
+    """Start the background threads once (no-op without a key/token)."""
     global _started
     if _started or not STATUS["enabled"]:
         return
     _started = True
     threading.Thread(target=_loop, daemon=True, name="trello-watcher").start()
-    print(f"Trello watcher running: {len(BOARDS)} board(s), every {POLL}s")
+    threading.Thread(target=_cache_loop, daemon=True, name="trello-cache").start()
+    print(f"Trello watcher running: {len(BOARDS)} board(s), rewards every {POLL}s, displays every {REFRESH}s")
 
 
-# ---------------- Trello REST ----------------
+# ---------------- Trello REST (background threads only) ----------------
 def trello_get(path, **params):
     """GET from Trello, retrying up to 3 times on network errors (timeouts, dropped handshakes)."""
     params.update(key=KEY, token=TOKEN)
@@ -108,27 +117,6 @@ def trello_get(path, **params):
             last = e
             time.sleep(1.5 * (attempt + 1))
     raise last
-
-
-_members_cache = {"at": 0, "list": []}
-
-
-def board_members():
-    """Everyone on the watched boards, sorted by name. Cached for 5 minutes."""
-    if time.time() - _members_cache["at"] < 300 and _members_cache["list"]:
-        return _members_cache["list"]
-    seen = {}
-    for b in BOARDS:
-        for m in trello_get(f"/boards/{b}/members", fields="username,fullName"):
-            seen[m["id"]] = {"id": m["id"], "username": m.get("username", ""), "fullName": m.get("fullName", "")}
-    _members_cache["list"] = sorted(seen.values(), key=lambda m: (m["fullName"] or m["username"]).lower())
-    _members_cache["at"] = time.time()
-    return _members_cache["list"]
-
-
-def lookup_member(username):
-    m = trello_get(f"/members/{urllib.parse.quote(username.strip().lstrip('@'))}", fields="id,username,fullName")
-    return {"id": m["id"], "username": m.get("username", username), "fullName": m.get("fullName", "")}
 
 
 def event_theme(card_labels, title=""):
@@ -188,41 +176,10 @@ def _local_due(cd):
     return datetime.fromisoformat(cd["due"].replace("Z", "+00:00")).astimezone()
 
 
-_today_cache = {"at": 0, "day": None, "cards": []}
+def clean_name(item_name):
+    return TAG_RE.sub("", item_name or "").strip()
 
 
-def todays_cards():
-    """Cards due today (Pi's local time) on the watched boards, with checklist progress. Cached 2 minutes.
-    If Trello can't be reached, the last good list for today is returned instead of an error."""
-    today = datetime.now().astimezone().date()
-    if _today_cache["day"] == today and time.time() - _today_cache["at"] < 120:
-        return _today_cache["cards"]
-    try:
-        out = []
-        for b in BOARDS:
-            for cd in trello_get(f"/boards/{b}/cards", fields="name,due,dueComplete,badges,labels"):
-                dt = _local_due(cd)
-                if not dt or dt.date() != today:
-                    continue
-                bd = cd.get("badges") or {}
-                out.append({"id": cd.get("id"), "board": b, "title": cd.get("name", ""),
-                            "name": short_title(cd.get("name", "")), "due": dt.isoformat(),
-                            "time": dt.strftime("%I:%M%p").lstrip("0").lower(),
-                            "range": time_range(cd.get("name", ""), dt),
-                            "total": bd.get("checkItems", 0), "done": bd.get("checkItemsChecked", 0),
-                            "complete": bool(cd.get("dueComplete")), "event": event_from_labels(cd.get("labels")),
-                            "theme": event_theme(cd.get("labels"), cd.get("name", ""))})
-        out.sort(key=lambda x: x["due"])
-        _today_cache.update(at=time.time(), day=today, cards=out)
-        return out
-    except Exception:
-        if _today_cache["day"] == today:
-            _today_cache["at"] = time.time() - 90   # try again in ~30 seconds
-            return _today_cache["cards"]
-        raise
-
-
-# ---------------- Today's Events page ----------------
 EM_RE = re.compile(r"^\s*[*_#>\-\s]*(?:event\s*manager|event\s*mgr|em)\s*[*_]*\s*[:\-–]\s*(.+?)\s*[*_]*\s*$", re.I | re.M)
 
 
@@ -240,7 +197,28 @@ def clean_desc(text):
     return t.strip()
 
 
-_events_cache = {"at": 0, "day": None, "events": [], "by_id": {}}
+# ---------------- display cache (filled by the background thread, read by web requests) ----------------
+_CACHE_LOCK = threading.Lock()
+_cache = {"day": None, "cards": None, "events": None, "by_id": {}, "members": None, "members_at": 0}
+
+
+def _fetch_cards(today):
+    out = []
+    for b in BOARDS:
+        for cd in trello_get(f"/boards/{b}/cards", fields="name,due,dueComplete,badges,labels"):
+            dt = _local_due(cd)
+            if not dt or dt.date() != today:
+                continue
+            bd = cd.get("badges") or {}
+            out.append({"id": cd.get("id"), "board": b, "title": cd.get("name", ""),
+                        "name": short_title(cd.get("name", "")), "due": dt.isoformat(),
+                        "time": dt.strftime("%I:%M%p").lstrip("0").lower(),
+                        "range": time_range(cd.get("name", ""), dt),
+                        "total": bd.get("checkItems", 0), "done": bd.get("checkItemsChecked", 0),
+                        "complete": bool(cd.get("dueComplete")), "event": event_from_labels(cd.get("labels")),
+                        "theme": event_theme(cd.get("labels"), cd.get("name", ""))})
+    out.sort(key=lambda x: x["due"])
+    return out
 
 
 def _event_details(cd):
@@ -279,37 +257,89 @@ def _event_details(cd):
             "desc": clean_desc(desc), "checklists": lists}
 
 
-def todays_events(c):
-    """Events Calendar cards due today, with description, event manager and checklists. Cached 60 seconds.
-    A card that fails to load keeps its last good details (or shows name/time only)."""
+def _fetch_members():
+    seen = {}
+    for b in BOARDS:
+        for m in trello_get(f"/boards/{b}/members", fields="username,fullName"):
+            seen[m["id"]] = {"id": m["id"], "username": m.get("username", ""), "fullName": m.get("fullName", "")}
+    return sorted(seen.values(), key=lambda m: (m["fullName"] or m["username"]).lower())
+
+
+def refresh_displays():
+    """One refresh pass. Each piece keeps its last good value if Trello fails."""
     today = datetime.now().astimezone().date()
-    if _events_cache["day"] != today:
-        _events_cache.update(day=today, at=0, events=[], by_id={})
-    if time.time() - _events_cache["at"] >= 60:
+    with _CACHE_LOCK:
+        if _cache["day"] != today:              # new day: yesterday's cards no longer apply
+            _cache.update(day=today, cards=None, events=None, by_id={})
+        by_id = dict(_cache["by_id"])
+    errors = []
+    cards = None
+    try:
+        cards = _fetch_cards(today)
+        with _CACHE_LOCK:
+            _cache["cards"] = cards
+    except Exception as e:
+        errors.append(f"cards: {type(e).__name__}: {e}")
+    if cards is not None:
+        events = []
+        for cd in cards:
+            if EVENTS_BOARD and cd["board"] != EVENTS_BOARD:
+                continue
+            try:
+                ev = _event_details(cd)
+                by_id[cd["id"]] = ev
+            except Exception as e:
+                errors.append(f"card {cd['id']}: {type(e).__name__}")
+                ev = by_id.get(cd["id"]) or {"id": cd["id"], "name": cd["name"], "range": cd["range"],
+                                             "manager": "", "desc": "", "checklists": [], "theme": cd.get("theme")}
+            ev = dict(ev, theme=cd.get("theme"), name=cd["name"], range=cd["range"])
+            events.append(ev)
+        with _CACHE_LOCK:
+            _cache.update(events=events, by_id=by_id)
+    if time.time() - _cache["members_at"] >= MEMBERS_REFRESH or _cache["members"] is None:
         try:
-            cards = todays_cards()
-        except Exception:
-            if not _events_cache["events"]:
-                raise
-            cards = None
-        if cards is not None:
-            events = []
-            for cd in cards:
-                if EVENTS_BOARD and cd["board"] != EVENTS_BOARD:
-                    continue
-                try:
-                    ev = _event_details(cd)
-                    _events_cache["by_id"][cd["id"]] = ev
-                except Exception:
-                    ev = _events_cache["by_id"].get(cd["id"]) or {
-                        "id": cd["id"], "name": cd["name"], "range": cd["range"], "manager": "", "desc": "",
-                        "checklists": [], "theme": cd.get("theme")}
-                ev["theme"] = cd.get("theme")
-                events.append(ev)
-            _events_cache.update(at=time.time(), events=events)
-    # Who completed each item comes from the watcher's own log (fresh on every request).
+            mem = _fetch_members()
+            with _CACHE_LOCK:
+                _cache.update(members=mem, members_at=time.time())
+        except Exception as e:
+            errors.append(f"members: {type(e).__name__}: {e}")
+    STATUS["refresh_error"] = "; ".join(errors) or None
+    if cards is not None:
+        STATUS["last_refresh"] = time.time()
+
+
+def _cache_loop():
+    while True:
+        try:
+            refresh_displays()
+        except Exception as e:
+            STATUS["refresh_error"] = f"{type(e).__name__}: {e}"
+            print("trello cache:", STATUS["refresh_error"])
+        # Retry sooner after a failure; refresh right away when the reward watcher saw a completion.
+        wait = REFRESH if not STATUS["refresh_error"] else min(REFRESH, 30)
+        _refresh_now.wait(wait)
+        _refresh_now.clear()
+
+
+def todays_cards():
+    """Cached cards due today. Never contacts Trello. None = not loaded yet."""
+    with _CACHE_LOCK:
+        return _cache["cards"]
+
+
+def board_members():
+    with _CACHE_LOCK:
+        return _cache["members"]
+
+
+def todays_events(c):
+    """Cached Today's Events, plus who completed each item (from the local database). Never contacts Trello."""
+    with _CACHE_LOCK:
+        events = _cache["events"]
+    if events is None:
+        return None
     out = []
-    for ev in _events_cache["events"]:
+    for ev in events:
         ev = json.loads(json.dumps(ev))
         for cl in ev["checklists"]:
             for it in cl["items"]:
@@ -350,10 +380,6 @@ def parse_rewards(item_name, card_labels):
         elif kind == "secret" and arg:
             secrets.append(arg)
     return {"tokens": tokens, "crew": crew, "unlocks": unlocks, "secrets": secrets, "event": event}
-
-
-def clean_name(item_name):
-    return TAG_RE.sub("", item_name or "").strip()
 
 
 def describe(r):
@@ -447,37 +473,59 @@ def apply_pending(c, pid, member_id):
     return len(rows)
 
 
-# ---------------- polling ----------------
+# ---------------- reward polling ----------------
 def iso_now():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
 
 
-def poll_once(c):
-    new = 0
+def poll_once():
+    """Fetch everything from Trello first, then write to the database in one quick step,
+    so the database is never locked while waiting on the network."""
+    c = sqlite3.connect(DB, timeout=15)
+    c.row_factory = sqlite3.Row
+    try:
+        since = {r[0]: r[1] for r in c.execute("SELECT board, since FROM trello_state").fetchall()}
+    finally:
+        c.close()
+
+    plan = []          # (board, since_or_None, actions, label_cache)
     for board in BOARDS:
-        row = c.execute("SELECT since FROM trello_state WHERE board=?", (board,)).fetchone()
-        if not row:
-            # First run: start from now, so old completions aren't paid out.
-            c.execute("INSERT INTO trello_state(board, since) VALUES(?,?)", (board, iso_now()))
+        if board not in since:
+            plan.append((board, None, [], {}))      # first run: start from now, so old completions aren't paid out
             continue
         actions = trello_get(f"/boards/{board}/actions", filter="updateCheckItemStateOnCard",
-                             since=row[0], limit=1000, memberCreator="true", memberCreator_fields="username,fullName")
-        if not actions:
-            continue
-        label_cache = {}
-        for a in sorted(actions, key=lambda x: x.get("date", "")):
+                             since=since[board], limit=1000, memberCreator="true", memberCreator_fields="username,fullName")
+        labels = {}
+        for a in actions:
             cid = a.get("data", {}).get("card", {}).get("id")
-            if cid and cid not in label_cache:
+            if cid and cid not in labels:
                 try:
-                    label_cache[cid] = trello_get(f"/cards/{cid}", fields="labels").get("labels", [])
+                    labels[cid] = trello_get(f"/cards/{cid}", fields="labels").get("labels", [])
                 except Exception:
-                    label_cache[cid] = []
-            if process_completion(c, a, label_cache.get(cid, [])):
-                new += 1
-        newest = max(a.get("date", "") for a in actions)
-        c.execute("UPDATE trello_state SET since=? WHERE board=?", (newest, board))
+                    labels[cid] = []
+        plan.append((board, since[board], actions, labels))
+
+    new = 0
+    c = sqlite3.connect(DB, timeout=15)
+    c.row_factory = sqlite3.Row
+    try:
+        for board, prev, actions, labels in plan:
+            if prev is None:
+                c.execute("INSERT OR IGNORE INTO trello_state(board, since) VALUES(?,?)", (board, iso_now()))
+                continue
+            if not actions:
+                continue
+            for a in sorted(actions, key=lambda x: x.get("date", "")):
+                cid = a.get("data", {}).get("card", {}).get("id")
+                if process_completion(c, a, labels.get(cid, [])):
+                    new += 1
+            newest = max(a.get("date", "") for a in actions)
+            c.execute("UPDATE trello_state SET since=? WHERE board=?", (newest, board))
+        c.commit()
+    finally:
+        c.close()
     if new:
-        _events_cache["at"] = 0   # refresh the Today's Events page right away
+        _refresh_now.set()      # update the Today's Events page right away
     return new
 
 
@@ -485,13 +533,7 @@ def _loop():
     time.sleep(5)   # let the server finish starting up
     while True:
         try:
-            c = sqlite3.connect(DB, timeout=15)
-            c.row_factory = sqlite3.Row
-            try:
-                n = poll_once(c)
-                c.commit()
-            finally:
-                c.close()
+            n = poll_once()
             STATUS["processed"] += n
             STATUS["last_poll"] = time.time()
             STATUS["last_error"] = None
@@ -501,7 +543,7 @@ def _loop():
         time.sleep(POLL)
 
 
-# ---------------- API (called from progression.handle) ----------------
+# ---------------- API (called from progression.handle; none of these contact Trello) ----------------
 def crew_summary(c):
     total = c.execute("SELECT value FROM crew_progress WHERE key='credits'").fetchone()
     total = total[0] if total else 0
@@ -516,20 +558,22 @@ def crew_summary(c):
     return {"credits": total, "maps": maps, "next": nxt, "feed": feed}
 
 
+LOADING = "Still loading from Trello, try again in a minute"
+
+
 def link_player(c, pid, username="", member_id=""):
     if not STATUS["enabled"]:
         return {"ok": False, "error": "Trello isn't set up on the server yet"}
+    members = board_members()
+    if members is None:
+        _refresh_now.set()
+        return {"ok": False, "error": LOADING}
     m = None
     if member_id:
-        try:
-            m = next((x for x in board_members() if x["id"] == member_id), None)
-        except Exception as e:
-            return {"ok": False, "error": f"Couldn't reach Trello: {e}"}
+        m = next((x for x in members if x["id"] == member_id), None)
     elif username:
-        try:
-            m = lookup_member(username)
-        except Exception:
-            m = None
+        u = username.strip().lstrip("@").lower()
+        m = next((x for x in members if x["username"].lower() == u), None)
     if not m:
         return {"ok": False, "error": "Couldn't find that Trello user"}
     other = c.execute("SELECT p.name FROM player_trello_links l JOIN players p ON p.id = l.player_id "
@@ -555,18 +599,18 @@ def handle(handler, method, parts, c):
     if method == "GET" and p0 == "work" and sub == "today":   # public: today's cards for the observer
         if not STATUS["enabled"]:
             return {"ok": False, "cards": []}
-        try:
-            return {"ok": True, "cards": todays_cards()}
-        except Exception as e:
-            return {"ok": False, "error": f"{type(e).__name__}: {e}", "cards": []}
+        cards = todays_cards()
+        if cards is None:
+            return {"ok": False, "error": STATUS["refresh_error"] or LOADING, "cards": []}
+        return {"ok": True, "cards": cards}
 
     if method == "GET" and p0 == "work" and sub == "events":  # public: Today's Events page
         if not STATUS["enabled"]:
             return {"ok": False, "events": [], "error": "Trello isn't set up on the server yet"}
-        try:
-            return {"ok": True, "events": todays_events(c)}
-        except Exception as e:
-            return {"ok": False, "error": f"{type(e).__name__}: {e}", "events": []}
+        events = todays_events(c)
+        if events is None:
+            return {"ok": False, "error": STATUS["refresh_error"] or LOADING, "events": []}
+        return {"ok": True, "events": events}
 
     if p0 == "trello":
         me = handler.me(c)
@@ -576,12 +620,13 @@ def handle(handler, method, parts, c):
         if method == "GET" and sub == "members":
             if not STATUS["enabled"]:
                 return {"ok": False, "error": "Trello isn't set up on the server yet", "members": []}
-            try:
-                taken = {r[0]: r[1] for r in c.execute(
-                    "SELECT l.trello_member_id, p.name FROM player_trello_links l JOIN players p ON p.id=l.player_id")}
-                return {"ok": True, "members": [dict(m, linked_to=taken.get(m["id"])) for m in board_members()]}
-            except Exception as e:
-                return {"ok": False, "error": f"Couldn't reach Trello: {e}", "members": []}
+            members = board_members()
+            if members is None:
+                _refresh_now.set()
+                return {"ok": False, "error": STATUS["refresh_error"] or LOADING, "members": []}
+            taken = {r[0]: r[1] for r in c.execute(
+                "SELECT l.trello_member_id, p.name FROM player_trello_links l JOIN players p ON p.id=l.player_id")}
+            return {"ok": True, "members": [dict(m, linked_to=taken.get(m["id"])) for m in members]}
         if method == "POST" and sub == "link":
             b = handler.body()
             return link_player(c, me["id"], str(b.get("username", "")), str(b.get("member_id", "")))
@@ -595,7 +640,10 @@ def handle(handler, method, parts, c):
                 "SELECT p.name, l.trello_username FROM player_trello_links l JOIN players p ON p.id=l.player_id ORDER BY p.name")]
             pending = [{"username": r[0], "count": r[1]} for r in c.execute(
                 "SELECT trello_username, COUNT(*) FROM pending_rewards GROUP BY trello_member_id")]
-            return dict(STATUS, links=links, pending=pending)
+            st = dict(STATUS, links=links, pending=pending)
+            if STATUS["refresh_error"] and not st["last_error"]:
+                st["last_error"] = "Display refresh: " + STATUS["refresh_error"]
+            return st
         if method == "POST" and sub == "test_feed":
             kind = str(handler.body().get("kind", "check"))
             now = time.time()
