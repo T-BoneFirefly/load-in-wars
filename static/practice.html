@@ -1,0 +1,427 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Load-In Wars · Practice Range</title>
+<!--
+  Practice range (admins only for now):  http://<pi-ip>:8090/practice.html
+  Runs entirely in the browser: nothing is saved, no turns are taken, no tokens or Crew Credits are earned.
+-->
+<style>
+  :root { --bg:#0e0f1a; --panel:#181a2b; --line:#2b2e48; --text:#e8e9f3; --dim:#9195b5; --accent:#ffb400; --good:#2ecc71; --bad:#e74c3c; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.4 system-ui, Segoe UI, sans-serif; }
+  header { display:flex; align-items:center; gap:16px; padding:10px 18px; background:#090a12; border-bottom:2px solid var(--accent); flex-wrap:wrap; }
+  header h1 { margin:0; font-size:22px; letter-spacing:3px; font-weight:900; }
+  header h1 span { color:var(--accent); }
+  header a { color:var(--accent); text-decoration:none; }
+  header .who { margin-left:auto; color:var(--dim); }
+  main { padding:16px 18px; max-width:1600px; margin:0 auto; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px 16px; margin-bottom:14px; }
+  h2 { margin:0 0 10px; font-size:16px; text-transform:uppercase; letter-spacing:1px; color:var(--accent); }
+  h3 { margin:12px 0 6px; font-size:12px; text-transform:uppercase; letter-spacing:1px; color:var(--dim); }
+  button, select { background:#2a2d4a; color:var(--text); border:1px solid #3b3f66; border-radius:6px; padding:7px 12px; font:inherit; cursor:pointer; }
+  button:hover:not(:disabled) { border-color:var(--accent); }
+  button:disabled { opacity:.4; cursor:default; }
+  button.primary { background:var(--accent); color:#111; border:none; font-weight:700; }
+  button.on { background:var(--accent); color:#111; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .dim { color:var(--dim); }
+  #game { display:grid; grid-template-columns: 1fr 320px; gap:14px; }
+  @media (max-width:1100px){ #game { grid-template-columns:1fr; } }
+  #stage { position:relative; }
+  canvas#cv { width:100%; aspect-ratio:16/9; display:block; border-radius:10px; border:1px solid var(--line); background:#000; cursor:crosshair; }
+  #hud { display:flex; gap:16px; align-items:center; flex-wrap:wrap; margin-bottom:8px; }
+  #hud .big { font-size:16px; font-weight:700; }
+  #hud .tag { background:#3b2a00; color:var(--accent); border-radius:20px; padding:2px 10px; font-size:12px; font-weight:700; letter-spacing:1px; }
+  #banner { position:absolute; top:12px; left:50%; transform:translateX(-50%); background:rgba(0,0,0,.78); border:1px solid var(--accent);
+            padding:6px 16px; border-radius:20px; display:none; white-space:nowrap; }
+  #camBar { position:absolute; left:10px; bottom:10px; display:flex; gap:6px; }
+  #camBar button { padding:4px 9px; font-size:12px; background:rgba(20,22,40,.85); }
+  .weapons { display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-bottom:8px; }
+  .weapons button { text-align:left; font-size:13px; padding:6px 8px; }
+  .slider { display:grid; grid-template-columns:60px 1fr 40px; align-items:center; gap:6px; margin:6px 0; }
+  .tools { display:grid; grid-template-columns:1fr 1fr; gap:6px; }
+  .tools button { font-size:13px; padding:6px 8px; }
+  button.fire { width:100%; font-size:18px; padding:10px; margin-top:8px; letter-spacing:2px; }
+  .hint { background:#0f1020; border:1px dashed #3b3f66; border-radius:6px; padding:6px 8px; font-size:12px; margin-top:8px; }
+  kbd { background:#2a2d4a; border-radius:3px; padding:0 4px; font-size:11px; }
+  .keys { font-size:12px; line-height:1.9; }
+  .msg { min-height:1.3em; font-size:13px; margin-top:6px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>LOAD-IN <span>WARS</span></h1>
+  <a href="/">← Matches</a>
+  <a href="/locker.html">🎒 Locker</a>
+  <div class="who" id="who"></div>
+</header>
+<main id="main"><div class="card dim">Loading…</div></main>
+
+<script src="core.js"></script>
+<script src="render.js"></script>
+<script>
+(() => {
+'use strict';
+const $ = s => document.querySelector(s);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+const me = JSON.parse(localStorage.getItem('loadin_me') || 'null');
+const L = window.LoadIn, RV = window.LoadInRender;
+const VW = 1280, VH = 720, ZOOM_DEFAULT = 2, ZOOM_MAX = 3.2;
+const EMOTES = [['emote_worm', 'Worm Dance'], ['emote_goal', 'Goal Celebration'], ['emote_tesla', 'Tesla Coil Celebration'], ['emote_rock', 'Rock & Roll Celebration']];
+const DUMMIES = 3;
+
+if (!me) { $('#main').innerHTML = '<div class="card">Sign in on the <a href="/" style="color:var(--accent)">main page</a> first.</div>'; return; }
+$('#who').innerHTML = `Signed in as <b>${esc(me.name)}</b>`;
+
+fetch('/api/locker', { headers: { 'X-Key': me.key }, cache: 'no-store' })
+  .then(r => r.json())
+  .then(lk => {
+    if (!lk || !lk.is_admin) {
+      $('#main').innerHTML = '<div class="card"><h2>Practice Range</h2><p>The practice range is admin-only for now.</p></div>';
+      return;
+    }
+    start();
+  })
+  .catch(() => { $('#main').innerHTML = '<div class="card">Couldn’t reach the game server.</div>'; });
+
+function start() {
+  const WEAPON_KEYS = Object.keys(L.WEAPONS);
+  const ZOOM_FIT = RV.fitZoom(VW, VH);
+  const RN = RV.create();
+  const P = {
+    st: null, seed: 0, spawns: {}, ctl: null, mode: 'live', runner: null, shots: 0, dummyHp: 100,
+    keys: {}, pending: [], jump: 0, weapon: 'tshirt', angle: 45, power: 60, tx: null, buildMode: false,
+    mouse: null, drag: null, mini: null, respawnAt: 0,
+    cam: { x: L.W / 2, y: L.H / 2, z: ZOOM_FIT, tz: ZOOM_DEFAULT, free: false, snap: true }
+  };
+
+  $('#main').innerHTML = `
+    <div id="game">
+      <div>
+        <div id="hud" class="card" style="margin-bottom:8px;padding:10px 14px"></div>
+        <div id="stage">
+          <canvas id="cv" width="${VW}" height="${VH}"></canvas><div id="banner"></div>
+          <div id="camBar"><button id="camMe">⌖ Follow</button><button id="camFit">⤢ Overview</button><button id="camIn">＋</button><button id="camOut">－</button></div>
+        </div>
+        <div class="card keys" style="margin-top:8px;padding:8px 14px">
+          <b>Move</b> <kbd>A</kbd><kbd>D</kbd> walk · <kbd>W</kbd> jump · <kbd>S</kbd> backflip &nbsp;|&nbsp;
+          <b>Aim</b> click the map · <kbd>R</kbd><kbd>F</kbd> angle (Shift = 5°) · <kbd>Q</kbd><kbd>E</kbd> power · <kbd>1</kbd>–<kbd>6</kbd> weapon · <kbd>Space</kbd> fire &nbsp;|&nbsp;
+          <b>Tools</b> <kbd>T</kbd> tape measure · <kbd>B</kbd> road case &nbsp;|&nbsp;
+          <b>Camera</b> <kbd>←</kbd><kbd>↑</kbd><kbd>↓</kbd><kbd>→</kbd> pan · right-drag pan · wheel zoom · <kbd>C</kbd> follow · <kbd>Z</kbd> overview
+        </div>
+      </div>
+      <div>
+        <div class="card"><h2>Weapons</h2><div id="controls"></div></div>
+        <div class="card"><h2>Range</h2>
+          <div class="row">
+            <button id="resetD" class="primary">Reset dummies</button>
+            <button id="newArena">New arena</button>
+          </div>
+          <h3>Dummy health</h3>
+          <select id="hp"><option value="100">100 HP</option><option value="50">50 HP</option><option value="1">1 HP (one hit)</option></select>
+          <h3>Emote preview</h3>
+          <div class="row"><select id="emote">${EMOTES.map(e => `<option value="${e[0]}">${e[1]}</option>`).join('')}</select><button id="playEm">Play</button></div>
+          <div class="msg dim" id="msg">Practice only: nothing here is saved or rewarded.</div>
+        </div>
+      </div>
+    </div>`;
+
+  // ---------- arena ----------
+  function meWorm() { return P.st.worms.find(w => w.id === me.id); }
+  function freshCtl() {
+    const c = L.startCtl(meWorm());
+    c.fuel = L.MAX_FUEL; c.tapes = 99; c.taped = false;
+    return c;
+  }
+  function newArena(seed) {
+    P.seed = seed || (Math.floor(Math.random() * 2147483646) + 1);
+    const roster = [{ id: me.id, name: me.name, team: 0, hp: 100 }];
+    for (let i = 1; i <= DUMMIES; i++) roster.push({ id: -i, name: 'Dummy ' + i, team: 1, hp: P.dummyHp });
+    P.st = L.newState(P.seed, roster);
+    P.spawns = {};
+    P.st.worms.forEach(w => { P.spawns[w.id] = { x: w.x, y: w.y, face: w.face }; });
+    P.ctl = freshCtl(); P.mode = 'live'; P.runner = null; P.shots = 0; P.pending = []; P.tx = null;
+    P.cam.free = false; P.cam.snap = true;
+    note('New arena ready.');
+    renderControls(); renderHud();
+  }
+  function revive(w, hp) {
+    const s = P.spawns[w.id];
+    Object.assign(w, { x: s.x, y: s.y, face: s.face, hp, maxHp: hp, alive: true, pit: false, taped: false, vx: 0, vy: 0, air: true, rope: null });
+  }
+  function resetDummies() {
+    P.st.worms.forEach(w => { if (w.id < 0) revive(w, P.dummyHp); });
+    if (P.st._emo) P.st._emo.prev = null;
+    note('Dummies reset to ' + P.dummyHp + ' HP.');
+    renderHud();
+  }
+
+  // ---------- live control (same rules as a match, minus the limits) ----------
+  function settled() { return L.settledAll(P.st); }
+  function canFire() {
+    const w = meWorm(), wp = L.WEAPONS[P.weapon];
+    return P.mode === 'live' && w && w.alive && !w.rope && settled() && !(RN.emoting && RN.emoting(P.st)) &&
+           (wp.kind !== 'drop' || P.tx !== null);
+  }
+  function fire() {
+    if (!canFire()) return;
+    const kind = L.WEAPONS[P.weapon].kind, f = { w: P.weapon };
+    if (kind === 'proj') { f.a = P.angle; f.p = P.power; }
+    if (kind === 'crawl') f.a = P.angle;
+    if (kind === 'drop') f.tx = Math.round(P.tx);
+    P.st.wind = L.windFor(P.seed, P.shots++);
+    P.st.ops = [];
+    P.runner = new L.TurnRunner(P.st, me.id, [], f);
+    P.mode = 'firing'; P.buildMode = false; P.cam.free = false;
+    renderControls(); renderHud();
+  }
+  function tapeToggle() {
+    const w = meWorm();
+    if (w.rope) P.pending.push(['x']); else P.pending.push(['t', P.angle]);
+  }
+  function liveTick(now) {
+    const st = P.st, w = meWorm(), ctl = P.ctl;
+    ctl.fuel = L.MAX_FUEL; ctl.tapes = 99; ctl.built = false; ctl.taped = false; w.taped = false;
+    let changed = false;
+    while (P.pending.length) { if (L.applyEvent(st, w, P.pending.shift(), ctl)) changed = true; }
+    let code = 0;
+    if (P.keys.KeyA || P.keys.btnL) code |= 1;
+    if (P.keys.KeyD || P.keys.btnR) code |= 2;
+    if (w.rope) { if (P.keys.KeyW) code |= 16; if (P.keys.KeyS) code |= 32; }
+    else if (P.jump) code |= P.jump;
+    P.jump = 0;
+    const wasRope = !!w.rope;
+    L.controlTick(st, w, code, ctl); L.tickFx(st);
+    if (wasRope !== !!w.rope || changed) renderControls();
+    if (!w.alive) {
+      if (!P.respawnAt) { P.respawnAt = now + 1500; note('You went down. Respawning…'); }
+      else if (now >= P.respawnAt) { P.respawnAt = 0; revive(w, 100); P.ctl = freshCtl(); renderControls(); }
+    }
+  }
+
+  // ---------- camera ----------
+  function setZoom(z, anchor) {
+    const c = P.cam, nz = Math.max(ZOOM_FIT, Math.min(ZOOM_MAX, z));
+    if (anchor) {
+      const before = RV.toWorld({ x: c.x, y: c.y, z: c.z }, VW, VH, anchor.sx, anchor.sy);
+      c.z = c.tz = nz;
+      const after = RV.toWorld(c, VW, VH, anchor.sx, anchor.sy);
+      c.x += before.x - after.x; c.y += before.y - after.y; c.free = true;
+    } else c.tz = nz;
+  }
+  function toggleOverview() {
+    const c = P.cam;
+    if (c.tz > ZOOM_FIT + 0.01) { c.prevZ = c.tz; c.tz = ZOOM_FIT; } else { c.tz = c.prevZ || ZOOM_DEFAULT; c.free = false; }
+  }
+  function updateCamera() {
+    const c = P.cam, ps = 14 / c.z;
+    let panned = false;
+    if (P.keys.ArrowLeft) { c.x -= ps; panned = true; }
+    if (P.keys.ArrowRight) { c.x += ps; panned = true; }
+    if (P.keys.ArrowUp) { c.y -= ps; panned = true; }
+    if (P.keys.ArrowDown) { c.y += ps; panned = true; }
+    if (panned) c.free = true;
+    if (!c.free) {
+      const p = P.st.proj[0], ef = RN.emoteFocus ? RN.emoteFocus(P.st) : null;
+      const tgt = p ? { x: p.x, y: Math.max(p.y, 0) } : ef || meWorm();
+      if (tgt) { const k = c.snap ? 1 : 0.1; c.x += (tgt.x - c.x) * k; c.y += (tgt.y - 30 - c.y) * k; c.snap = false; }
+    }
+    c.z += (c.tz - c.z) * 0.2;
+    RV.clampCam(c, VW, VH);
+  }
+
+  // ---------- input ----------
+  const cv = $('#cv');
+  const scr = e => { const r = cv.getBoundingClientRect(); return { sx: (e.clientX - r.left) * VW / r.width, sy: (e.clientY - r.top) * VH / r.height }; };
+  const toWorld = e => { const s = scr(e); return RV.toWorld(P.cam, VW, VH, s.sx, s.sy); };
+  const inMini = s => P.mini && s.sx >= P.mini.x && s.sx <= P.mini.x + P.mini.w && s.sy >= P.mini.y && s.sy <= P.mini.y + P.mini.h;
+  cv.addEventListener('contextmenu', e => e.preventDefault());
+  cv.addEventListener('mousedown', e => { if (e.button === 1 || e.button === 2) { P.drag = scr(e); e.preventDefault(); } });
+  window.addEventListener('mouseup', () => { P.drag = null; });
+  cv.addEventListener('mousemove', e => {
+    P.mouse = toWorld(e);
+    if (P.drag) { const s = scr(e); P.cam.x -= (s.sx - P.drag.sx) / P.cam.z; P.cam.y -= (s.sy - P.drag.sy) / P.cam.z; P.drag = s; P.cam.free = true; }
+  });
+  cv.addEventListener('mouseleave', () => { P.mouse = null; });
+  cv.addEventListener('wheel', e => { e.preventDefault(); setZoom(P.cam.z * Math.exp(-e.deltaY * 0.0015), scr(e)); }, { passive: false });
+  cv.addEventListener('click', e => {
+    const s = scr(e);
+    if (inMini(s)) { P.cam.x = (s.sx - P.mini.x) / P.mini.w * L.W; P.cam.y = (s.sy - P.mini.y) / P.mini.h * L.H; P.cam.free = true; return; }
+    if (P.mode !== 'live') return;
+    const p = toWorld(e), w = meWorm();
+    if (P.buildMode) { P.pending.push(['b', Math.round(p.x), Math.round(p.y)]); P.buildMode = false; renderControls(); }
+    else if (L.WEAPONS[P.weapon].kind === 'drop') { P.tx = Math.max(5, Math.min(L.W - 5, p.x)); renderControls(); }
+    else if (!w.rope) { P.angle = Math.round((Math.atan2(-(p.y - w.y), p.x - w.x) * 180 / Math.PI + 360) % 360); syncSliders(); }
+  });
+  $('#camMe').onclick = () => { P.cam.free = false; if (P.cam.tz <= ZOOM_FIT + 0.01) P.cam.tz = ZOOM_DEFAULT; };
+  $('#camFit').onclick = toggleOverview;
+  $('#camIn').onclick = () => setZoom(P.cam.tz * 1.25);
+  $('#camOut').onclick = () => setZoom(P.cam.tz / 1.25);
+  $('#resetD').onclick = resetDummies;
+  $('#newArena').onclick = () => newArena();
+  $('#hp').onchange = e => { P.dummyHp = +e.target.value; resetDummies(); };
+  $('#playEm').onclick = () => {
+    const w = meWorm();
+    if (!RN.emoting) { note('Update render.js to the emote version to preview emotes here.'); return; }
+    if (!w || !w.alive) return;
+    const E = P.st._emo || (P.st._emo = { prev: null, pending: [], active: {} });
+    E.active[w.id] = { emote: $('#emote').value, start: performance.now() };
+    P.cam.free = false;
+  };
+
+  document.addEventListener('keydown', e => {
+    const k = e.code, el = document.activeElement;
+    if (el && ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) && el.type !== 'range') return;
+    if (k.startsWith('Arrow')) { P.keys[k] = true; e.preventDefault(); return; }
+    if (k === 'KeyC') { P.cam.free = false; if (P.cam.tz <= ZOOM_FIT + 0.01) P.cam.tz = ZOOM_DEFAULT; return; }
+    if (k === 'KeyZ') { toggleOverview(); return; }
+    if (k === 'Escape' && P.buildMode) { P.buildMode = false; renderControls(); return; }
+    if (P.mode !== 'live') return;
+    const w = meWorm(), step = e.shiftKey ? 5 : 1, right = Math.cos(P.angle * Math.PI / 180) >= 0;
+    let handled = true;
+    switch (k) {
+      case 'KeyA': case 'KeyD': P.keys[k] = true; break;
+      case 'KeyW': if (w.rope) P.keys.KeyW = true; else if (!e.repeat) P.jump = 4; break;
+      case 'KeyS': if (w.rope) P.keys.KeyS = true; else if (!e.repeat) P.jump = 8; break;
+      case 'KeyT': if (!e.repeat) tapeToggle(); break;
+      case 'Space': if (!e.repeat) { if (w.rope) P.pending.push(['x']); else fire(); } break;
+      case 'KeyR': P.angle = (P.angle + (right ? step : -step) + 360) % 360; syncSliders(); break;
+      case 'KeyF': P.angle = (P.angle - (right ? step : -step) + 360) % 360; syncSliders(); break;
+      case 'KeyQ': P.power = Math.max(5, P.power - step); syncSliders(); break;
+      case 'KeyE': P.power = Math.min(100, P.power + step); syncSliders(); break;
+      case 'KeyB': P.buildMode = !P.buildMode; renderControls(); break;
+      default: {
+        const n = /^Digit([1-9])$/.exec(k);
+        if (n && WEAPON_KEYS[+n[1] - 1]) { P.weapon = WEAPON_KEYS[+n[1] - 1]; P.tx = null; renderControls(); }
+        else handled = false;
+      }
+    }
+    if (handled) e.preventDefault();
+  });
+  document.addEventListener('keyup', e => { P.keys[e.code] = false; });
+  window.addEventListener('blur', () => { P.keys = {}; });
+
+  // ---------- panels ----------
+  function note(t) { $('#msg').textContent = t; }
+  function windLabel(wind) {
+    const pct = Math.round(Math.abs(wind) / 0.04 * 100);
+    return (wind === 0 ? '·' : (wind > 0 ? '→' : '←').repeat(1 + Math.round(pct / 34))) + ' ' + pct + '%';
+  }
+  function renderHud() {
+    const left = P.st.worms.filter(w => w.id < 0 && w.alive).length;
+    $('#hud').innerHTML = `<span class="tag">PRACTICE</span><span class="big">Practice Range</span>
+      <span>Next shot wind <b>${windLabel(L.windFor(P.seed, P.shots))}</b></span>
+      <span>Dummies standing <b>${left} / ${DUMMIES}</b></span><span class="dim">Shots ${P.shots}</span>`;
+    const b = $('#banner');
+    if (!left) { b.innerHTML = 'All dummies down · <b>Reset dummies</b> to go again'; b.style.display = 'block'; }
+    else b.style.display = 'none';
+  }
+  function renderControls() {
+    const w = meWorm(), busy = P.mode !== 'live', roping = w && w.rope, wpn = L.WEAPONS[P.weapon];
+    let hint = '';
+    if (roping) hint = 'Swinging: <kbd>A</kbd>/<kbd>D</kbd> pump · <kbd>W</kbd>/<kbd>S</kbd> reel · <kbd>T</kbd> or <kbd>Space</kbd> let go.';
+    else if (P.buildMode) hint = 'Click near your worm to place a road case. <kbd>Esc</kbd> cancels.';
+    $('#controls').innerHTML = `
+      <div class="weapons">${WEAPON_KEYS.map((k, i) => `<button data-w="${k}" class="${P.weapon === k ? 'on' : ''}" ${busy ? 'disabled' : ''} title="${esc(L.WEAPONS[k].desc || '')}">${i + 1} ${esc(L.WEAPONS[k].name)}</button>`).join('')}</div>
+      <div class="dim" style="font-size:12px;margin-bottom:6px">${esc(wpn.desc || '')} Unlimited ammo here.</div>
+      <div style="${wpn.kind === 'proj' || wpn.kind === 'crawl' ? '' : 'display:none'}">
+        <div class="slider"><span>Angle</span><input type="range" id="ang" min="0" max="359" ${busy ? 'disabled' : ''}><span id="angv"></span></div>
+        <div class="slider" style="${wpn.kind === 'proj' ? '' : 'display:none'}"><span>Power</span><input type="range" id="pow" min="5" max="100" ${busy ? 'disabled' : ''}><span id="powv"></span></div>
+      </div>
+      ${wpn.kind === 'drop' ? `<p>${P.tx === null ? 'Click the map to pick the drop spot.' : 'Drop spot set. Click again to move it.'}</p>` : ''}
+      <h3>Movement &amp; tools</h3>
+      <div class="row" style="margin-bottom:6px"><button id="bl" ${busy ? 'disabled' : ''}>◀ A</button><button id="br" ${busy ? 'disabled' : ''}>D ▶</button><button id="bj" ${busy ? 'disabled' : ''}>Jump</button></div>
+      <div class="tools">
+        <button id="tape" class="${roping ? 'on' : ''}" ${busy ? 'disabled' : ''}>${roping ? 'Let go (T)' : 'Tape Measure (T)'}</button>
+        <button id="build" class="${P.buildMode ? 'on' : ''}" ${busy || roping ? 'disabled' : ''}>Road Case (B)</button>
+      </div>
+      ${hint ? `<div class="hint">${hint}</div>` : ''}
+      <button class="primary fire" id="fireBtn" ${busy || roping ? 'disabled' : ''}>${busy ? 'GO!' : 'FIRE'}</button>`;
+    document.querySelectorAll('.weapons button').forEach(b => b.onclick = () => { P.weapon = b.dataset.w; P.tx = null; renderControls(); });
+    syncSliders();
+    $('#ang').oninput = e => { P.angle = +e.target.value; syncSliders(); };
+    $('#pow').oninput = e => { P.power = +e.target.value; syncSliders(); };
+    const hold = (el, k) => { el.onpointerdown = () => { P.keys[k] = true; }; el.onpointerup = el.onpointerleave = () => { P.keys[k] = false; }; };
+    hold($('#bl'), 'btnL'); hold($('#br'), 'btnR');
+    $('#bj').onclick = () => { P.jump = 4; };
+    $('#tape').onclick = tapeToggle;
+    $('#build').onclick = () => { P.buildMode = !P.buildMode; renderControls(); };
+    $('#fireBtn').onclick = fire;
+  }
+  function syncSliders() {
+    if (!$('#ang')) return;
+    $('#ang').value = P.angle; $('#pow').value = P.power;
+    $('#angv').textContent = P.angle + '°'; $('#powv').textContent = P.power;
+  }
+
+  // ---------- aiming overlay (world space) ----------
+  function drawOverlay(ctx, now) {
+    if (P.mode !== 'live') return;
+    const w = meWorm(); if (!w || !w.alive) return;
+    const wp = L.WEAPONS[P.weapon];
+    if (P.buildMode) {
+      ctx.strokeStyle = 'rgba(255,255,255,.2)'; ctx.setLineDash([4, 6]); ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(w.x, w.y, L.BUILD_RANGE, 0, 7); ctx.stroke(); ctx.setLineDash([]);
+      if (P.mouse) {
+        const r = L.caseRect(P.mouse.x, P.mouse.y), ok = L.validCase(P.st, w, P.mouse.x, P.mouse.y);
+        ctx.fillStyle = ok ? 'rgba(46,204,113,.45)' : 'rgba(231,76,60,.45)'; ctx.fillRect(r[0], r[1], r[2], r[3]);
+      }
+      return;
+    }
+    if (w.rope) return;
+    const a = P.angle * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a);
+    const hit = L.tapeCast(P.st, w, P.angle);
+    ctx.strokeStyle = 'rgba(245,197,24,.25)'; ctx.setLineDash([2, 6]); ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(w.x, w.y); ctx.lineTo(hit ? hit.x : w.x + ca * L.TAPE_LEN, hit ? hit.y : w.y - sa * L.TAPE_LEN); ctx.stroke(); ctx.setLineDash([]);
+    if (hit) { ctx.strokeStyle = 'rgba(245,197,24,.8)'; ctx.beginPath(); ctx.arc(hit.x, hit.y, 4, 0, 7); ctx.stroke(); }
+    if (wp.kind === 'proj') {
+      const len = 26 + P.power * 0.7;
+      w.face = ca >= 0 ? 1 : -1;
+      ctx.strokeStyle = 'rgba(255,180,0,.9)'; ctx.lineWidth = 1.5; ctx.setLineDash([4, 4]);
+      ctx.beginPath(); ctx.moveTo(w.x, w.y); ctx.lineTo(w.x + ca * len, w.y - sa * len); ctx.stroke(); ctx.setLineDash([]);
+      ctx.beginPath(); ctx.arc(w.x + ca * len, w.y - sa * len, 4, 0, 7); ctx.stroke();
+    } else if (wp.kind === 'crawl') {
+      const d = ca >= 0 ? 1 : -1; w.face = d;
+      ctx.fillStyle = 'rgba(255,180,0,.9)';
+      ctx.beginPath(); ctx.moveTo(w.x + d * 34, w.y); ctx.lineTo(w.x + d * 20, w.y - 7); ctx.lineTo(w.x + d * 20, w.y + 7); ctx.fill();
+    } else if (wp.kind === 'drop') {
+      const x = P.tx !== null ? P.tx : P.mouse ? P.mouse.x : null;
+      if (x !== null) {
+        ctx.strokeStyle = P.tx !== null ? 'rgba(231,76,60,.9)' : 'rgba(255,255,255,.35)'; ctx.setLineDash([6, 6]); ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, L.PIT); ctx.stroke(); ctx.setLineDash([]);
+      }
+    } else if (wp.kind === 'self') {
+      ctx.strokeStyle = `rgba(63,169,255,${0.4 + Math.sin(now / 200) * 0.2})`; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(w.x, w.y, wp.r, 0, 7); ctx.stroke();
+    }
+  }
+
+  // ---------- main loop ----------
+  let hudAlive = -1;
+  function frame(now) {
+    requestAnimationFrame(frame);
+    if (P.mode === 'firing') {
+      if (P.runner.step()) {
+        P.runner = null; P.mode = 'live'; P.ctl = freshCtl();
+        renderControls(); renderHud();
+      }
+    } else liveTick(now);
+    const alive = P.st.worms.filter(w => w.id < 0 && w.alive).length;
+    if (alive !== hudAlive) { hudAlive = alive; renderHud(); }
+    updateCamera();
+    const ctx = cv.getContext('2d');
+    const o = { cam: P.cam, VW, VH, activeId: me.id };
+    RN.draw(ctx, P.st, now, o);
+    drawOverlay(ctx, now);
+    P.mini = RN.drawHud(ctx, P.st, o);
+  }
+
+  newArena();
+  requestAnimationFrame(frame);
+}
+})();
+</script>
+</body>
+</html>
