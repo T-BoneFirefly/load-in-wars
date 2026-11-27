@@ -120,7 +120,7 @@ function itemHtml(it, mode) {
                 : `<button class="primary" data-equip="${it.id}">Equip</button>`;
   }
   const price = mode === 'store' ? `<span class="pill">${it.cost} ${CUR[it.currency]}</span>` : `<span class="pill">${CUR[it.currency]}</span>`;
-  const note = it.category === 'emote' ? '<div class="note">Plays in matches in an upcoming update.</div>' : '';
+  const note = it.category === 'emote' ? '<div class="note">Plays when you knock someone out or your team wins.</div>' : '';
   return `<div class="item ${it.owned || mode === 'inv' ? 'owned' : ''} ${eq ? 'eq' : ''}">
     <canvas data-pv="${it.id}" width="${PV_W}" height="${PV_H}" title="Preview"></canvas>
     <div class="name">${esc(it.name)}</div>

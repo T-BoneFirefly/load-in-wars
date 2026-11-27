@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1920, height=1080">
+<title>Load-In Wars · Plays of the Week</title>
+<!--
+  Plays of the Week: replays the week's top plays as a countdown (#3, #2, #1).
+  Score = damage dealt to other teams + 40 per knockout. Only plays from the last 7 days count.
+  Used inside tv.html; can also be opened on its own:  http://<pi-ip>:8090/pow.html
+  Optional URL params:  count=3   how many plays     days=7   how far back to look
+-->
+<style>
+  html, body { margin:0; height:100%; background:#000; overflow:hidden; }
+  body { font-family: "Tomorrow", "Segoe UI", system-ui, Arial, sans-serif; color:#fff; }
+  #tv { position:absolute; left:0; top:0; width:1920px; height:1080px; transform-origin:0 0; overflow:hidden;
+        background-color:#17191d;
+        background-image:
+          url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='300' height='300'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 .22 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>"),
+          radial-gradient(ellipse at 30% 20%, #23262c 0%, #121316 75%); }
+  #tab { position:absolute; top:0; left:560px; width:800px; height:94px; background:#3fb3f6; border-radius:0 0 44px 44px;
+         display:flex; align-items:center; justify-content:center; color:#0d0f14; font-weight:700; font-size:62px;
+         letter-spacing:1px; white-space:nowrap; }
+  #stage { position:absolute; left:40px; top:118px; width:1840px; height:760px; border-radius:36px; overflow:hidden;
+           box-shadow:0 0 0 4px #0b1428, 0 20px 60px rgba(0,0,0,.5); background:#03040a; }
+  #cv { width:1840px; height:760px; display:block; }
+  #card { position:absolute; inset:0; display:none; flex-direction:column; align-items:center; justify-content:center; text-align:center;
+          background:radial-gradient(ellipse at 50% 45%, rgba(12,109,233,.92) 0%, rgba(5,10,30,.95) 70%); }
+  #card.show { display:flex; animation:cardIn .5s ease both; }
+  @keyframes cardIn { from { opacity:0; transform:scale(1.04); } to { opacity:1; transform:none; } }
+  #card .rk { font-size:230px; font-weight:800; line-height:1; color:#3fb3f6; text-shadow:0 0 50px rgba(63,179,246,.5); }
+  #card .nm { font-size:96px; font-weight:700; margin-top:10px; }
+  #card .st { font-size:48px; margin-top:14px; color:#dbe6ff; }
+  #card .mt { font-size:34px; margin-top:14px; color:#9fb3d8; }
+  #info { position:absolute; left:40px; top:905px; width:1840px; height:140px; border-radius:36px; background:#0c6de9;
+          display:flex; align-items:center; gap:30px; padding:0 40px; box-sizing:border-box; }
+  #info .badge { flex:none; width:104px; height:104px; border-radius:50%; background:#3fb3f6; color:#0d0f14;
+                 display:flex; align-items:center; justify-content:center; font-size:56px; font-weight:800; }
+  #info .main { flex:1; min-width:0; }
+  #info .l1 { font-size:52px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #info .l2 { font-size:34px; color:#dbe6ff; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #info .side { flex:none; text-align:right; font-size:30px; color:#cfe0ff; }
+  #msg { position:absolute; inset:0; display:none; align-items:center; justify-content:center; flex-direction:column; text-align:center; }
+  #msg h1 { font-size:110px; font-weight:700; margin:0; }
+  #msg p { font-size:40px; color:#9fb3d8; margin:16px 0 0; }
+</style>
+</head>
+<body>
+<div id="tv">
+  <div id="tab">PLAYS OF THE WEEK</div>
+  <div id="stage"><canvas id="cv" width="1840" height="760"></canvas><div id="card"></div></div>
+  <div id="info"></div>
+  <div id="msg"></div>
+</div>
+
+<script>
+// ===== CONFIG: set this when uploading the file to FanConnect (leave '' when served from the Pi) =====
+var SERVER = '';
+// =====================================================================================================
+(function () {
+  'use strict';
+  var qs = new URLSearchParams(location.search);
+  var server = (qs.get('server') || SERVER || (location.protocol.indexOf('http') === 0 ? location.origin : '')).replace(/\/+$/, '');
+  var EMBED = qs.get('embed') === '1';
+  var COUNT = Math.max(1, +(qs.get('count') || 3)), DAYS = Math.max(1, +(qs.get('days') || 7));
+  var KO_POINTS = 40, CARD_MS = 3500, HOLD_MS = 2500;
+  var VW = 1840, VH = 760;
+  var $ = function (s) { return document.querySelector(s); };
+
+  function post(state) { if (window.parent !== window) { try { parent.postMessage({ loadin: 'pow', state: state }, '*'); } catch (e) {} } }
+  function fit() {
+    var s = Math.min(window.innerWidth / 1920, window.innerHeight / 1080), tv = $('#tv');
+    tv.style.transform = 'scale(' + s + ')';
+    tv.style.left = ((window.innerWidth - 1920 * s) / 2) + 'px';
+    tv.style.top = ((window.innerHeight - 1080 * s) / 2) + 'px';
+  }
+  window.addEventListener('resize', fit); fit();
+  (function () {   // Tomorrow font (installed on the display, or the copy on the Pi)
+    var w = { Regular: 400, SemiBold: 600, Bold: 700, ExtraBold: 800 }, css = '';
+    Object.keys(w).forEach(function (n) {
+      css += "@font-face{font-family:'Tomorrow';font-weight:" + w[n] + ";font-display:block;src:local('Tomorrow " + n + "'),local('Tomorrow-" + n + "'),url('" + server + "/fonts/Tomorrow-" + n + ".ttf') format('truetype');}";
+    });
+    var st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
+  })();
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function getJSON(path) { return fetch(server + path, { cache: 'no-store' }).then(function (r) { return r.json(); }); }
+  function message(title, sub) { $('#msg').innerHTML = '<h1>' + esc(title) + '</h1>' + (sub ? '<p>' + esc(sub) + '</p>' : ''); $('#msg').style.display = 'flex'; }
+
+  function load(src, cb) {
+    var s = document.createElement('script'); s.src = server + '/' + src + '?v=' + Date.now(); s.onload = cb;
+    s.onerror = function () { post('none'); message('Can’t reach the game server'); };
+    document.head.appendChild(s);
+  }
+  load('core.js', function () { load('render.js', start); });
+
+  // ---- score every play in one match: damage to other teams + KO bonus ----
+  function scoreMatch(m, since) {
+    var out = [], roster = {};
+    if (!m || !m.config || (m.config.v || 1) < 3) return out;     // older arena format can't be replayed
+    m.config.roster.forEach(function (p) { roster[p.id] = p; });
+    var state = {};
+    m.config.roster.forEach(function (p) { state[p.id] = { hp: p.hp || 100, alive: true }; });
+    m.turns.forEach(function (t) {
+      var d = t.data || {}, after = state;
+      if (d.worms) { after = {}; d.worms.forEach(function (w) { after[w.id] = { hp: w.hp, alive: !!w.alive }; }); }
+      var me = roster[t.player_id];
+      if (d.fire && !d.auto && me && t.created >= since) {
+        var dmg = 0, kos = [];
+        Object.keys(state).forEach(function (id) {
+          var b = state[id], a = after[id], who = roster[id];
+          if (!a || !who || who.team === me.team) return;
+          dmg += Math.max(0, b.hp - a.hp);
+          if (b.alive && !a.alive) kos.push(who.name);
+        });
+        var score = dmg + KO_POINTS * kos.length;
+        if (score > 0) out.push({ match: m, idx: t.idx, player: me, weapon: d.fire.w, dmg: dmg, kos: kos, score: score, created: t.created });
+      }
+      state = after;
+    });
+    return out;
+  }
+
+  function findPlays() {
+    return getJSON('/api/matches').then(function (list) {
+      var cutoff = Date.now() / 1000 - DAYS * 86400 - 3600;
+      var ids = (list || []).filter(function (m) { return m.turns > 0 && (m.status === 'active' || m.turn_started >= cutoff); })
+                            .map(function (m) { return m.id; });
+      return Promise.all(ids.map(function (id) { return getJSON('/api/match/' + id).catch(function () { return null; }); }));
+    }).then(function (matches) {
+      var all = [];
+      matches.forEach(function (m) { if (m) all = all.concat(scoreMatch(m, (m.now || Date.now() / 1000) - DAYS * 86400)); });
+      all.sort(function (a, b) { return b.score - a.score || b.created - a.created; });
+      return all.slice(0, COUNT);
+    });
+  }
+
+  function start() {
+    var L = window.LoadIn, RV = window.LoadInRender, RN = RV.create(), ctx = $('#cv').getContext('2d');
+    var WEAPONS = L.WEAPONS || {}, COLORS = L.TEAM_COLORS;
+    var cam = { x: L.W / 2, y: L.H / 2, z: 1.8 };
+    var R = { list: [], i: 0, phase: 'idle', st: null, runner: null, active: null, until: 0 };
+
+    function wormOf(id) { return R.st && R.st.worms.find(function (w) { return w.id === id; }); }
+    function snap(st, worms) {
+      (worms || []).forEach(function (r) {
+        var w = st.worms.find(function (x) { return x.id === r.id; }); if (!w) return;
+        if (r.x !== w.x) w.face = r.x > w.x ? 1 : -1;
+        Object.assign(w, { x: r.x, y: r.y, hp: r.hp, alive: r.alive, taped: !!r.taped, vx: 0, vy: 0, air: false, rope: null });
+        if (!r.alive && r.y > L.PIT - 2) w.pit = true;
+      });
+    }
+    function prep(play) {   // rebuild the arena as it was just before the play, then set up its replay
+      var m = play.match, st = L.newState(m.seed, m.config.roster);
+      for (var i = 0; i < play.idx; i++) {
+        var t = m.turns[i]; (t.data.ops || []).forEach(function (op) { L.applyOp(st.m, op); }); snap(st, t.data.worms);
+      }
+      var tt = m.turns[play.idx];
+      st.dirty = true; st.ops = []; st.proj = []; st.fx = []; st.wind = L.windFor(st.seed, play.idx);
+      R.st = st; R.active = tt.player_id;
+      R.runner = new L.TurnRunner(st, tt.player_id, tt.data.acts, tt.data.fire);
+      var w = wormOf(tt.player_id); if (w) { cam.x = w.x; cam.y = w.y; cam.z = 1.8; }
+    }
+    function weaponName(k) { var w = WEAPONS[k]; return w ? w.name : k; }
+    function stats(p) { return p.dmg + ' damage' + (p.kos.length ? ' · KO: ' + p.kos.join(', ') : ''); }
+    function when(p) { return new Date(p.created * 1000).toLocaleDateString([], { weekday: 'long', month: 'numeric', day: 'numeric' }); }
+
+    function showPlay() {
+      var p = R.list[R.i], rank = R.list.length - R.i, col = COLORS[p.player.team] || '#fff';
+      prep(p);
+      $('#info').innerHTML = '<div class="badge">#' + rank + '</div><div class="main"><div class="l1"><span style="color:' + col + '">' +
+        esc(p.player.name) + '</span> · ' + esc(weaponName(p.weapon)) + '</div><div class="l2">' + esc(stats(p)) + '</div></div>' +
+        '<div class="side">' + esc(p.match.name) + '<br>' + esc(when(p)) + '</div>';
+      $('#card').innerHTML = '<div class="rk">#' + rank + '</div><div class="nm" style="color:' + col + '">' + esc(p.player.name) + '</div>' +
+        '<div class="st">' + esc(weaponName(p.weapon)) + ' · ' + esc(stats(p)) + '</div><div class="mt">' + esc(p.match.name) + ' · ' + esc(when(p)) + '</div>';
+      $('#card').classList.add('show');
+      R.phase = 'card'; R.until = performance.now() + CARD_MS;
+    }
+    function finish() {
+      R.phase = 'idle'; R.st = null;
+      $('#card').innerHTML = '<div class="rk" style="font-size:150px">THAT’S THE WEEK</div><div class="mt">Play at ' + esc(server.replace(/^https?:\/\//, '')) + '</div>';
+      $('#card').classList.add('show');
+      setTimeout(function () { post('done'); if (!EMBED) location.reload(); }, 3000);
+    }
+
+    function updateCam() {
+      var p = R.st.proj[0], tgt, z;
+      if (p) { tgt = { x: p.x, y: Math.max(0, p.y) }; z = 1.5; }
+      else { tgt = wormOf(R.active) || { x: L.W / 2, y: L.H / 2 }; z = 1.8; }
+      cam.x += (tgt.x - cam.x) * 0.08; cam.y += (tgt.y - cam.y) * 0.08; cam.z += (z - cam.z) * 0.05;
+      RV.clampCam(cam, VW, VH);
+    }
+    function frame(now) {
+      requestAnimationFrame(frame);
+      if (!R.st) return;
+      if (R.phase === 'card' && now >= R.until) { $('#card').classList.remove('show'); R.phase = 'replay'; }
+      if (R.phase === 'replay') {
+        for (var k = 0; k < 2; k++) if (R.runner.step()) { R.phase = 'hold'; R.until = now + HOLD_MS; break; }
+      } else if (R.phase !== 'card') L.tickFx(R.st);
+      if (R.phase === 'hold' && now >= R.until && !(RN.emoting && RN.emoting(R.st))) {
+        R.i++;
+        if (R.i < R.list.length) showPlay(); else return finish();
+      }
+      updateCam();
+      RN.draw(ctx, R.st, now, { cam: cam, VW: VW, VH: VH, activeId: R.active, minimap: false });
+    }
+
+    findPlays().then(function (plays) {
+      if (!plays.length) {
+        post('none');
+        message('No plays yet this week', 'Take a turn at ' + server.replace(/^https?:\/\//, ''));
+        if (!EMBED) setTimeout(function () { location.reload(); }, 10 * 60 * 1000);
+        return;
+      }
+      R.list = plays.slice().reverse();   // countdown: lowest rank first, #1 last
+      R.i = 0;
+      post('ready');
+      showPlay();
+      requestAnimationFrame(frame);
+    }).catch(function () { post('none'); message('Can’t load plays right now'); });
+  }
+})();
+</script>
+</body>
+</html>

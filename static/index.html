@@ -431,8 +431,9 @@ function updateCamera() {
   if (panned) c.free = true;
   if (!c.free) {
     let tgt = null;
-    const p = G.st.proj[0];
+    const p = G.st.proj[0], ef = RN.emoteFocus ? RN.emoteFocus(G.st) : null;
     if (p) tgt = { x: p.x, y: Math.max(p.y, 0) };
+    else if (ef) tgt = ef;
     else if (G.replaying) tgt = wormOf(G.replaying.player_id);
     else if (G.mode === 'live' || G.mode === 'firing' || G.mode === 'submitting') tgt = wormOf(me.id);
     else if (G.match.status === 'active') tgt = wormOf(G.match.current);
@@ -688,7 +689,7 @@ function frame(now) {
   rafId = requestAnimationFrame(frame);
   if (!G || !G.st) return;
   if (G.mode === 'replay') {
-    if (!G.runner) { const t = G.queue.shift(); if (t) startReplayTurn(t); else enterIdle(); }
+    if (!G.runner && !(RN.emoting && RN.emoting(G.st))) { const t = G.queue.shift(); if (t) startReplayTurn(t); else enterIdle(); }
     for (let i = 0; i < 2 && G.runner; i++) if (G.runner.step()) { finishReplayTurn(); renderTeams(); }
   } else if (G.mode === 'live') liveTick();
   else if (G.mode === 'firing') { if (G.runner.step()) { G.runner = null; renderTeams(); submitTurn(G.fireInput); } }

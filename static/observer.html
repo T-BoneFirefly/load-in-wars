@@ -423,7 +423,7 @@ var SERVER = '';
     }
     function renderOver() {
       var m = O.match, ov = $('#overlay');
-      if (m.status === 'over' && !O.replaying && !O.queue.length) {
+      if (m.status === 'over' && !O.replaying && !O.queue.length && !(O.st && RN.emoting && RN.emoting(O.st))) {
         var w = m.winner;
         ov.style.display = 'flex';
         ov.innerHTML = w >= 0
@@ -444,6 +444,8 @@ var SERVER = '';
         else if (O.lastTurn) { tgt = cam; z = cam.z; }
       }
       if (!tgt) tgt = { x: L.W / 2, y: L.H / 2 };
+      var ef = RN.emoteFocus ? RN.emoteFocus(O.st) : null;
+      if (ef && !O.st.proj.length) { tgt = ef; z = 1.7; }
       cam.x += (tgt.x - cam.x) * 0.08; cam.y += (tgt.y - cam.y) * 0.08; cam.z += (z - cam.z) * 0.05;
       RV.clampCam(cam, VW, VH);
     }
@@ -451,7 +453,8 @@ var SERVER = '';
     function frame(now) {
       requestAnimationFrame(frame);
       if (!O.match || !O.st) { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = '#07070d'; ctx.fillRect(0, 0, VW, VH); return; }
-      if (!O.runner) {
+      if (!O.runner && RN.emoting && RN.emoting(O.st)) L.tickFx(O.st);
+      else if (!O.runner) {
         var t = O.queue.shift();
         if (t) startReplay(t, false);
         else if (CFG.replayEvery > 0 && O.lastTurn && O.lastTurn.data.fire && O.match.status === 'active' &&
@@ -463,6 +466,7 @@ var SERVER = '';
       var active = O.replaying ? O.replaying.player_id : (O.match.status === 'active' ? O.match.current : null);
       var o = { cam: cam, VW: VW, VH: VH, activeId: active, minimap: false };
       RN.draw(ctx, O.st, now, o);
+      var emo = !!(RN.emoting && RN.emoting(O.st)); if (O.wasEmo && !emo) renderAll(); O.wasEmo = emo;
       if (cam.z > FIT + 0.05) RN.drawHud(ctx, O.st, o);
     }
 

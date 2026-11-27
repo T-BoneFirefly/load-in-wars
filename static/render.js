@@ -1,4 +1,4 @@
-// Load-In Wars — shared renderer with camera (player client + TV observer).
+// Load-In Wars — shared renderer with camera (player client + TV observer + Locker previews).
 (function (root) {
   'use strict';
   const L = root.LoadIn, { W, H, PIT, FLOOR, R, TEAM_COLORS, T } = L;
@@ -67,8 +67,7 @@
       return;
     }
     ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(ex, ey, 2.2, 0, 7); ctx.fill();
-    const px = ex + f * 0.8, py = ey;
-    ctx.fillStyle = '#000'; ctx.beginPath(); ctx.arc(px, py, 1, 0, 7); ctx.fill();
+    ctx.fillStyle = '#000'; ctx.beginPath(); ctx.arc(ex + f * 0.8, ey, 1, 0, 7); ctx.fill();
     if (id === 'eyes_sleepy') {                          // heavy eyelid
       ctx.fillStyle = TEAM_COLORS[w.team]; ctx.beginPath(); ctx.arc(ex, ey, 2.4, Math.PI, 0); ctx.fill();
       ctx.strokeStyle = '#000'; ctx.lineWidth = 0.6; ctx.beginPath(); ctx.moveTo(ex - 2.2, ey); ctx.lineTo(ex + 2.2, ey); ctx.stroke();
@@ -96,7 +95,7 @@
       ctx.fillStyle = '#fff'; ctx.fillRect(hx - 2, hy + 1.5, 4, 1);
     } else if (id === 'acc_vip' || id === 'acc_tour') {  // lanyard + credential
       ctx.strokeStyle = id === 'acc_vip' ? '#d4af37' : '#e0352b'; ctx.lineWidth = 0.9;
-      const cx = w.x - (w.face || 1) * 1.5;
+      const cx = w.x - f * 1.5;
       ctx.beginPath(); ctx.moveTo(cx - 3, w.y - 1); ctx.lineTo(cx, w.y + 2); ctx.lineTo(cx + 3, w.y - 1); ctx.stroke();
       ctx.fillStyle = id === 'acc_vip' ? '#d4af37' : '#111'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 0.5;
       ctx.beginPath(); ctx.rect(cx - 2.5, w.y + 2, 5, 5.5); ctx.fill(); ctx.stroke();
@@ -108,9 +107,9 @@
   // Projectile trails: positions are remembered per projectile on the drawing side only.
   const TRAILED = { tshirt: 1, pyro: 1, gaff: 1, zamboni: 1 };
   const CONFETTI = ['#ff3b6b', '#ffd400', '#3fd0ff', '#7dff3a', '#b46bff'];
-  function drawTrail(ctx, p, now) {
+  function drawTrail(ctx, p, now, forced) {
     if (!TRAILED[p.w]) return;
-    const style = lookOf(p.owner).trail; if (!style) return;
+    const style = forced || lookOf(p.owner).trail; if (!style) return;
     const tr = p._tr || (p._tr = []);
     const last = tr[tr.length - 1];
     if (!last || Math.abs(last[0] - p.x) + Math.abs(last[1] - p.y) > 2) tr.push([p.x, p.y]);
@@ -137,6 +136,221 @@
         ctx.fillRect(x - 1.2 + Math.sin(i + now / 200) * 2, y - 1.2, 2.4, 2.4); ctx.globalAlpha = 1;
       }
     }
+  }
+
+  // ---------- worm (used by matches, observer, and Locker previews) ----------
+  function paintWorm(ctx, w, look, now, active) {
+    const col = TEAM_COLORS[w.team];
+    look = look || {};
+    if (!w.alive) {
+      if (w.pit) return;
+      ctx.fillStyle = '#6b6f80'; ctx.fillRect(w.x - 6, w.y - 4, 12, 11);
+      ctx.fillStyle = '#ccc'; ctx.fillRect(w.x - 1, w.y - 2, 2, 7); ctx.fillRect(w.x - 3, w.y, 6, 2);
+      return;
+    }
+    if (w.rope) {   // tape measure blade
+      const r = w.rope;
+      ctx.strokeStyle = '#f5c518'; ctx.lineWidth = 2.2;
+      ctx.beginPath(); ctx.moveTo(w.x, w.y); ctx.lineTo(r.ax, r.ay); ctx.stroke();
+      const dx = r.ax - w.x, dy = r.ay - w.y, len = Math.hypot(dx, dy) || 1;
+      ctx.strokeStyle = '#222'; ctx.lineWidth = 1; ctx.beginPath();
+      for (let s = 6; s < len; s += 8) { const x = w.x + dx * s / len, y = w.y + dy * s / len; ctx.moveTo(x - dy / len * 1.5, y + dx / len * 1.5); ctx.lineTo(x + dy / len * 1.5, y - dx / len * 1.5); }
+      ctx.stroke();
+      ctx.fillStyle = '#c0c4cc'; ctx.fillRect(r.ax - 2, r.ay - 2, 4, 4);
+    }
+    if (look.accessory === 'acc_foamfinger') drawAccessory(ctx, w, look.accessory);   // held behind the body
+    ctx.fillStyle = col; ctx.strokeStyle = 'rgba(0,0,0,.6)'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.ellipse(w.x, w.y + 1, R, R, 0, 0, 7); ctx.fill(); ctx.stroke();
+    if (look.accessory && look.accessory !== 'acc_foamfinger') drawAccessory(ctx, w, look.accessory);
+    drawHat(ctx, w, look.hat);
+    drawEyes(ctx, w, look.eyes);
+    const f = w.face || 1;
+    if (w.rope) { ctx.fillStyle = '#f5c518'; ctx.fillRect(w.x + f * 5 - 3, w.y + 1, 6, 5); }
+    if (w.taped) {
+      ctx.strokeStyle = 'rgba(150,150,160,.95)'; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(w.x - 9, w.y - 6); ctx.lineTo(w.x + 9, w.y + 8); ctx.moveTo(w.x + 9, w.y - 6); ctx.lineTo(w.x - 9, w.y + 8); ctx.stroke();
+    }
+    const hatTop = look.hat === 'hat_thunderbug' ? 6 : 0;   // keep labels clear of the antennae
+    ctx.font = 'bold 9px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.lineWidth = 3; ctx.strokeStyle = '#000';
+    const label = `${w.name} ${w.hp}`, ly = w.y - 14 - hatTop;
+    let top = ly + 9;
+    if (!w.hideName) { ctx.strokeText(label, w.x, ly); ctx.fillStyle = col; ctx.fillText(label, w.x, ly); top = ly; }
+    if (look.title_text) {
+      top = top - 9;
+      ctx.font = 'italic bold 7px system-ui, sans-serif'; ctx.lineWidth = 2.5;
+      ctx.strokeText(look.title_text, w.x, top); ctx.fillStyle = '#ffd77a'; ctx.fillText(look.title_text, w.x, top);
+    }
+    if (active) {
+      const by = top - 18 + Math.sin(now / 150) * 3;
+      ctx.fillStyle = '#ffb400'; ctx.beginPath(); ctx.moveTo(w.x - 5, by); ctx.lineTo(w.x + 5, by); ctx.lineTo(w.x, by + 7); ctx.fill();
+    }
+  }
+
+  // ---------- celebrations (Locker previews + in-match emotes) ----------
+  function jag(ctx, x1, y1, x2, y2, seed, amp) {
+    const n = 7; ctx.beginPath(); ctx.moveTo(x1, y1);
+    for (let i = 1; i < n; i++) {
+      const r = Math.sin(seed * 12.9898 + i * 78.233) * 43758.5453, o = ((r - Math.floor(r)) - 0.5) * amp * 2, k = i / n;
+      ctx.lineTo(x1 + (x2 - x1) * k, y1 + (y2 - y1) * k + o);
+    }
+    ctx.lineTo(x2, y2); ctx.stroke();
+  }
+  function arm(ctx, w, hx, hy) {
+    const f = w.face || 1, col = TEAM_COLORS[w.team];
+    ctx.strokeStyle = col; ctx.lineWidth = 2.2; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(w.x - f * 5, w.y + 1); ctx.lineTo(hx, hy); ctx.stroke();
+    ctx.fillStyle = col; ctx.strokeStyle = 'rgba(0,0,0,.6)'; ctx.lineWidth = 0.8;
+    ctx.beginPath(); ctx.arc(hx, hy, 2.4, 0, 7); ctx.fill(); ctx.stroke();
+  }
+  // Full-frame color wash. In the arena (box.soft) it fades out from the worm instead of filling a hard rectangle.
+  function wash(ctx, box, color) {
+    if (!box.soft) { ctx.fillStyle = color; ctx.fillRect(0, 0, box.w, box.h); return; }
+    const cx = box.w / 2, cy = box.h * 0.6, r = Math.max(box.w, box.h) * 0.75;
+    const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+    g.addColorStop(0, color); g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g; ctx.fillRect(cx - r, cy - r, 2 * r, 2 * r);
+  }
+  // t = frame counter (about 30 per second); box = visible area {w, h}
+  function celebrate(ctx, w, look, id, t, now, box) {
+    const f = w.face || 1, feet = w.y + 7;
+    if (id === 'emote_worm') {                                   // Worm Dance: bounce, squash, flip
+      const ph = t * 0.35, hop = Math.abs(Math.sin(ph)), s = Math.sin(ph * 2);
+      const ww = Object.assign({}, w, { face: Math.sin(t * 0.09) >= 0 ? 1 : -1 });
+      ctx.save(); ctx.translate(w.x, feet - hop * 5); ctx.scale(1 + 0.2 * s, 1 - 0.2 * s); ctx.translate(-w.x, -feet);
+      paintWorm(ctx, ww, look, now, false); ctx.restore();
+      ctx.font = 'bold 7px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = '#ffd77a';
+      for (let i = 0; i < 2; i++) {
+        const k = ((t + i * 25) % 50) / 50;
+        ctx.globalAlpha = 1 - k; ctx.fillText('♪', w.x + (i ? 16 : -16) + Math.sin(k * 6) * 2, w.y + 2 - k * 16);
+      }
+      ctx.globalAlpha = 1; return;
+    }
+    if (id === 'emote_goal') {                                   // Goal: red light + wash, fist pump
+      const on = (t % 16) < 8, gx = box.soft ? w.x + 22 : box.w - 10, gy = box.soft ? w.y - 40 : 3;
+      wash(ctx, box, `rgba(255,20,20,${on ? 0.2 : 0.05})`);
+      ctx.save(); ctx.globalCompositeOperation = 'lighter';
+      for (const ph of [0, Math.PI]) {
+        const a = Math.PI / 2 + Math.sin(t * 0.2 + ph) * 1.3, ex = gx + Math.cos(a) * 40, ey = gy + 5 + Math.sin(a) * 40;
+        const g = ctx.createLinearGradient(gx, gy + 5, ex, ey);
+        g.addColorStop(0, 'rgba(255,40,40,.55)'); g.addColorStop(1, 'rgba(255,40,40,0)');
+        ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(gx, gy + 5);
+        ctx.lineTo(ex - Math.sin(a) * 7, ey + Math.cos(a) * 7); ctx.lineTo(ex + Math.sin(a) * 7, ey - Math.cos(a) * 7); ctx.fill();
+      }
+      ctx.restore();
+      ctx.fillStyle = '#555'; ctx.fillRect(gx - 4, gy, 8, 2.5);
+      ctx.fillStyle = on ? '#ff2a2a' : '#8a1010'; ctx.beginPath(); ctx.arc(gx, gy + 2.5, 3.5, 0, Math.PI); ctx.fill();
+      paintWorm(ctx, w, look, now, false);
+      arm(ctx, w, w.x - f * 9, w.y - 6 - Math.abs(Math.sin(t * 0.3)) * 6);
+      if (on) {
+        const tx = box.soft ? w.x - 14 : 3, ty = box.soft ? w.y - 30 : 9;
+        ctx.font = 'bold 8px system-ui, sans-serif'; ctx.textAlign = box.soft ? 'center' : 'left'; ctx.lineWidth = 2; ctx.strokeStyle = '#000';
+        ctx.strokeText('GOAL!', tx, ty); ctx.fillStyle = '#ff3b3b'; ctx.fillText('GOAL!', tx, ty);
+      }
+      return;
+    }
+    if (id === 'emote_tesla') {                                  // Tesla coils drop in, blackout, then fire
+      const e = 1 - Math.pow(1 - Math.min(1, t / 30), 3), ty = -8 + w.y * e, firing = t > 38;
+      paintWorm(ctx, w, look, now, false);
+      if (t > 30) wash(ctx, box, t < 38 ? 'rgba(0,0,0,.6)' : 'rgba(0,0,12,.35)');
+      for (const cx of [w.x - 24, w.x + 24]) {
+        ctx.strokeStyle = '#777'; ctx.lineWidth = 0.6; ctx.beginPath(); ctx.moveTo(cx, 0); ctx.lineTo(cx, ty - 14); ctx.stroke();
+        ctx.fillStyle = '#2a2a33'; ctx.fillRect(cx - 3, ty - 14, 6, 2);
+        ctx.fillStyle = '#b86b2a'; ctx.fillRect(cx - 2, ty - 12, 4, 10);
+        ctx.fillStyle = '#e8a060'; for (let k = ty - 12; k < ty - 2; k += 1.6) ctx.fillRect(cx - 2, k, 4, 0.6);
+        ctx.fillStyle = '#c9ced8'; ctx.beginPath(); ctx.ellipse(cx, ty, 5, 2.2, 0, 0, 7); ctx.fill();
+      }
+      if (firing) {
+        const seed = Math.floor(t / 2);
+        ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'round';
+        for (const cx of [w.x - 24, w.x + 24]) {
+          const g = ctx.createRadialGradient(cx, ty, 0, cx, ty, 9);
+          g.addColorStop(0, 'rgba(150,190,255,.6)'); g.addColorStop(1, 'rgba(150,190,255,0)');
+          ctx.fillStyle = g; ctx.fillRect(cx - 9, ty - 9, 18, 18);
+        }
+        ctx.strokeStyle = 'rgba(160,200,255,.95)'; ctx.lineWidth = 1.1; jag(ctx, w.x - 19, ty, w.x + 19, ty, seed, 3);
+        ctx.strokeStyle = 'rgba(230,240,255,.85)'; ctx.lineWidth = 0.6; jag(ctx, w.x - 19, ty, w.x + 19, ty, seed + 5, 4);
+        ctx.strokeStyle = 'rgba(160,200,255,.8)';
+        jag(ctx, w.x - 24, ty + 2, w.x - 24 + ((seed % 5) - 2) * 3, feet, seed + 9, 2);
+        jag(ctx, w.x + 24, ty + 2, w.x + 24 - ((seed % 3) - 1) * 3, feet, seed + 13, 2);
+        ctx.restore();
+      }
+      if (t >= 38 && t < 41) wash(ctx, box, 'rgba(255,255,255,.55)');
+      return;
+    }
+    if (id === 'emote_rock') {                                   // Rock & Roll: spotlight, sparklers, headbang, horns
+      const hue = (t * 6) % 360, g = ctx.createLinearGradient(w.x, 0, w.x, feet);
+      g.addColorStop(0, `hsla(${hue},90%,60%,0)`); g.addColorStop(1, `hsla(${hue},90%,60%,.4)`);
+      ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(w.x - 3, 0); ctx.lineTo(w.x + 3, 0); ctx.lineTo(w.x + 16, feet); ctx.lineTo(w.x - 16, feet); ctx.fill();
+      const sp = box.soft ? [w.x - 30, w.x + 30] : [6, box.w - 6];
+      for (const sx of sp) for (let i = 0; i < 7; i++) {
+        const k = ((t * 1.5 + i * 9) % 30) / 30, x = sx + Math.sin(i * 2.1) * k * 8, y = feet - k * 22 + k * k * 10;
+        ctx.fillStyle = `rgba(255,${190 + i * 9},80,${1 - k})`; ctx.fillRect(x - 0.7, y - 0.7, 1.4, 1.4);
+      }
+      const bang = Math.sin(t * 0.45);
+      ctx.save(); ctx.translate(w.x, feet); ctx.rotate(bang * 0.22); ctx.translate(-w.x, -feet);
+      paintWorm(ctx, w, look, now, false); ctx.restore();
+      const hx = w.x - f * 9, hy = w.y - 7 + bang * 1.5;
+      arm(ctx, w, hx, hy);
+      ctx.strokeStyle = TEAM_COLORS[w.team]; ctx.lineWidth = 1.1;
+      ctx.beginPath(); ctx.moveTo(hx - 1.2, hy - 1.5); ctx.lineTo(hx - 1.8, hy - 5.5); ctx.moveTo(hx + 1.2, hy - 1.5); ctx.lineTo(hx + 1.8, hy - 5.5); ctx.stroke();
+      return;
+    }
+    paintWorm(ctx, w, look, now, false);
+  }
+
+  // ---------- in-match emotes: knockouts and wins ----------
+  // Detected from what happens on screen while a turn plays, so the game, observer, and Plays of the Week
+  // all get them. Draw-only: worm positions, HP, and replays are never touched.
+  const EMOTE_MS = 4000;                                     // each emote plays for about 4 seconds
+  const EMO_BOX = { w: 160, h: 96, soft: true }, EMO_X = 80, EMO_Y = 81;
+  function trackEmotes(st, activeId, now) {
+    const E = st._emo || (st._emo = { prev: null, pending: [], active: {} });
+    const alive = {}, byId = {};
+    st.worms.forEach(w => { alive[w.id] = !!w.alive; byId[w.id] = w; });
+    if (E.prev) {
+      // Only count changes that happen during play (an explosion, splash, or damage number is on screen).
+      // Loading a match or skipping replays changes worms without effects, so it never triggers emotes.
+      if (st.fx.length || st.proj.length) {
+        const shooter = byId[activeId];
+        const ko = shooter && st.worms.some(w => E.prev[w.id] && !w.alive && w.team !== shooter.team);
+        if (ko && E.pending.indexOf(activeId) < 0) E.pending.push(activeId);
+        const before = new Set(st.worms.filter(w => E.prev[w.id]).map(w => w.team));
+        const after = new Set(st.worms.filter(w => w.alive).map(w => w.team));
+        if (before.size >= 2 && after.size === 1) {              // that shot won the match
+          const team = after.values().next().value;
+          st.worms.forEach(w => { if (w.alive && w.team === team && E.pending.indexOf(w.id) < 0) E.pending.push(w.id); });
+        }
+      }
+    }
+    E.prev = alive;
+    // Start once everything has landed.
+    if (E.pending.length && !st.proj.length && !st.worms.some(w => w.alive && (w.air || w.rope))) {
+      E.pending.forEach(id => {
+        const w = byId[id], emote = lookOf(id).emote;
+        if (w && w.alive && emote) E.active[id] = { emote, start: now };
+      });
+      E.pending = [];
+    }
+    for (const id in E.active) if (now - E.active[id].start >= EMOTE_MS) delete E.active[id];
+  }
+  function drawEmote(ctx, w, em, now) {
+    const t = Math.max(0, Math.min(119, Math.floor((now - em.start) / 33)));
+    ctx.save(); ctx.translate(w.x - EMO_X, w.y - EMO_Y);
+    celebrate(ctx, Object.assign({}, w, { x: EMO_X, y: EMO_Y }), lookOf(w.id), em.emote, t, now, EMO_BOX);
+    ctx.restore();
+  }
+  // True while an emote is playing (or about to), so pages can wait before moving on.
+  function emoting(st) {
+    const E = st && st._emo;
+    if (!E) return false;
+    return Object.keys(E.active).length > 0 || E.pending.some(id => !!lookOf(id).emote);
+  }
+  // Where the camera should look during an emote.
+  function emoteFocus(st) {
+    const E = st && st._emo; if (!E) return null;
+    const ids = Object.keys(E.active); if (!ids.length) return null;
+    const w = st.worms.find(x => String(x.id) === ids[0]);
+    return w ? { x: w.x, y: w.y - 20 } : null;
   }
 
   function canvas(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; }
@@ -281,51 +495,7 @@
     }
 
     // ---------- sprites ----------
-    function drawWorm(ctx, w, now, active) {
-      const col = TEAM_COLORS[w.team], look = lookOf(w.id);
-      if (!w.alive) {
-        if (w.pit) return;
-        ctx.fillStyle = '#6b6f80'; ctx.fillRect(w.x - 6, w.y - 4, 12, 11);
-        ctx.fillStyle = '#ccc'; ctx.fillRect(w.x - 1, w.y - 2, 2, 7); ctx.fillRect(w.x - 3, w.y, 6, 2);
-        return;
-      }
-      if (w.rope) {   // tape measure blade
-        const r = w.rope;
-        ctx.strokeStyle = '#f5c518'; ctx.lineWidth = 2.2;
-        ctx.beginPath(); ctx.moveTo(w.x, w.y); ctx.lineTo(r.ax, r.ay); ctx.stroke();
-        const dx = r.ax - w.x, dy = r.ay - w.y, len = Math.hypot(dx, dy) || 1;
-        ctx.strokeStyle = '#222'; ctx.lineWidth = 1; ctx.beginPath();
-        for (let s = 6; s < len; s += 8) { const x = w.x + dx * s / len, y = w.y + dy * s / len; ctx.moveTo(x - dy / len * 1.5, y + dx / len * 1.5); ctx.lineTo(x + dy / len * 1.5, y - dx / len * 1.5); }
-        ctx.stroke();
-        ctx.fillStyle = '#c0c4cc'; ctx.fillRect(r.ax - 2, r.ay - 2, 4, 4);
-      }
-      if (look.accessory === 'acc_foamfinger') drawAccessory(ctx, w, look.accessory);   // held behind the body
-      ctx.fillStyle = col; ctx.strokeStyle = 'rgba(0,0,0,.6)'; ctx.lineWidth = 1.5;
-      ctx.beginPath(); ctx.ellipse(w.x, w.y + 1, R, R, 0, 0, 7); ctx.fill(); ctx.stroke();
-      if (look.accessory && look.accessory !== 'acc_foamfinger') drawAccessory(ctx, w, look.accessory);
-      drawHat(ctx, w, look.hat);
-      drawEyes(ctx, w, look.eyes);
-      const f = w.face || 1;
-      if (w.rope) { ctx.fillStyle = '#f5c518'; ctx.fillRect(w.x + f * 5 - 3, w.y + 1, 6, 5); }
-      if (w.taped) {
-        ctx.strokeStyle = 'rgba(150,150,160,.95)'; ctx.lineWidth = 3;
-        ctx.beginPath(); ctx.moveTo(w.x - 9, w.y - 6); ctx.lineTo(w.x + 9, w.y + 8); ctx.moveTo(w.x + 9, w.y - 6); ctx.lineTo(w.x - 9, w.y + 8); ctx.stroke();
-      }
-      const hatTop = look.hat === 'hat_thunderbug' ? 6 : 0;   // keep labels clear of the antennae
-      ctx.font = 'bold 9px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.lineWidth = 3; ctx.strokeStyle = '#000';
-      const label = `${w.name} ${w.hp}`, ly = w.y - 14 - hatTop;
-      ctx.strokeText(label, w.x, ly); ctx.fillStyle = col; ctx.fillText(label, w.x, ly);
-      let top = ly;
-      if (look.title_text) {
-        top = ly - 9;
-        ctx.font = 'italic bold 7px system-ui, sans-serif'; ctx.lineWidth = 2.5;
-        ctx.strokeText(look.title_text, w.x, top); ctx.fillStyle = '#ffd77a'; ctx.fillText(look.title_text, w.x, top);
-      }
-      if (active) {
-        const by = top - 18 + Math.sin(now / 150) * 3;
-        ctx.fillStyle = '#ffb400'; ctx.beginPath(); ctx.moveTo(w.x - 5, by); ctx.lineTo(w.x + 5, by); ctx.lineTo(w.x, by + 7); ctx.fill();
-      }
-    }
+    const drawWorm = (ctx, w, now, active) => paintWorm(ctx, w, lookOf(w.id), now, active);
 
     function drawProj(ctx, p, now) {
       drawTrail(ctx, p, now);
@@ -387,6 +557,7 @@
     // Draws the world through the camera. Leaves the world transform applied for overlays.
     function draw(ctx, st, now, o) {
       sync(st);
+      trackEmotes(st, o.activeId, now);
       const { cam, VW, VH } = o;
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.fillStyle = '#03040a'; ctx.fillRect(0, 0, VW, VH);
@@ -395,7 +566,11 @@
       beams(ctx, now);
       ctx.drawImage(terrCv, 0, 0);
       drawPit(ctx, now);
-      for (const w of st.worms) drawWorm(ctx, w, now, w.id === o.activeId);
+      const emo = st._emo ? st._emo.active : {};
+      for (const w of st.worms) {
+        const em = emo[w.id];
+        if (em && w.alive) drawEmote(ctx, w, em, now); else drawWorm(ctx, w, now, w.id === o.activeId);
+      }
       for (const p of st.proj) drawProj(ctx, p, now);
       for (const f of st.fx) drawFx(ctx, f);
     }
@@ -440,8 +615,8 @@
       return { x: mx, y: my, w: mw, h: mh };
     }
 
-    return { draw, drawHud, terrain: terrCv };
+    return { draw, drawHud, terrain: terrCv, emoting, emoteFocus };
   }
 
-  root.LoadInRender = { create, fitZoom, clampCam, toWorld, toScreen, refreshLooks };
+  root.LoadInRender = { create, fitZoom, clampCam, toWorld, toScreen, refreshLooks, paintWorm, paintTrail: drawTrail, celebrate, emoting, emoteFocus };
 })(window);
