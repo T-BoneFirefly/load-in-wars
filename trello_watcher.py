@@ -19,6 +19,7 @@ import socket
 import sqlite3
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
@@ -131,12 +132,15 @@ def lookup_member(username):
 
 
 def event_theme(card_labels, title=""):
-    """Color theme for the Today's Events page: 'sparkman', 'concert', or None (default blue)."""
+    """Color theme for the Today's Events page: sparkman (green), concert (yellow), hockey (blue),
+    or None for everything else (purple)."""
     text = " ".join((l.get("name") or "") for l in (card_labels or [])).lower() + " " + (title or "").lower()
     if "sparkman" in text:
         return "sparkman"
     if "concert" in text:
         return "concert"
+    if "hockey" in text:
+        return "hockey"
     return None
 
 
@@ -300,6 +304,7 @@ def todays_events(c):
                     ev = _events_cache["by_id"].get(cd["id"]) or {
                         "id": cd["id"], "name": cd["name"], "range": cd["range"], "manager": "", "desc": "",
                         "checklists": [], "theme": cd.get("theme")}
+                ev["theme"] = cd.get("theme")
                 events.append(ev)
             _events_cache.update(at=time.time(), events=events)
     # Who completed each item comes from the watcher's own log (fresh on every request).

@@ -10,17 +10,25 @@
    2) Or upload this file as an HTML app and set SERVER below (or ?server=http://<pi-ip>:8090).
   Optional URL params:
     page=10    seconds each detail page stays up
+    debug=1    show rotation/refresh status in the corner
+  Colors: hockey = blue, Sparkman = green, concert = yellow, everything else = purple.
 -->
 <style>
   html, body { margin:0; height:100%; background:#000; overflow:hidden; }
   body { font-family: "Tomorrow", "Segoe UI", system-ui, Arial, sans-serif; }
+  :root {
+    --grain: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='240' height='240'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.95' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 .10 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+    --sheen: linear-gradient(180deg, rgba(255,255,255,.10) 0%, rgba(255,255,255,0) 45%, rgba(0,0,0,.14) 100%);
+  }
   #tv { position:absolute; left:0; top:0; width:1920px; height:1080px; transform-origin:0 0; overflow:hidden;
         background-color:#17191d;
         background-image:
           url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='300' height='300'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 .22 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>"),
           radial-gradient(ellipse at 30% 20%, #23262c 0%, #121316 75%); }
 
-  .tab { position:absolute; top:0; height:88px; background:#3fb3f6; border-radius:0 0 44px 44px;
+  .tab { position:absolute; top:0; height:88px; border-radius:0 0 44px 44px;
+         background: var(--grain), var(--sheen), #3fb3f6;
+         box-shadow: inset 0 -3px 0 rgba(0,0,0,.18), 0 6px 18px rgba(0,0,0,.35);
          display:flex; align-items:center; justify-content:center; color:#0d0f14; font-weight:700;
          font-size:64px; letter-spacing:1px; text-transform:uppercase; white-space:nowrap; overflow:hidden; padding:0 24px; box-sizing:border-box; }
   #tabL { left:29px; width:591px; }
@@ -28,28 +36,44 @@
 
   /* ---------- left: event list ---------- */
   #list { position:absolute; left:29px; top:124px; width:591px; height:914px; border-radius:44px; overflow:hidden;
-          background:#3399d8; display:flex; flex-direction:column; }
+          background: var(--grain), linear-gradient(180deg, #3aa2e0, #2f8fcc); display:flex; flex-direction:column;
+          box-shadow: 0 14px 40px rgba(0,0,0,.45), inset 0 2px 0 rgba(255,255,255,.18); }
   #rows { flex:1; }
-  .row { height:134px; margin-bottom:7px; display:flex; flex-direction:column; align-items:center;
-         justify-content:center; padding:0 22px; box-sizing:border-box; flex:none;
-         background:#0b2c7d; color:#3e60b0; }
-  .row.on { background:#0c6de9; color:#fff; }
-  .row.sparkman { background:#0e4421; color:#3f8f5a; }
-  .row.sparkman.on { background:#1fb04c; color:#fff; }
-  .row.concert { background:#5a4700; color:#a88e2a; }
-  .row.concert.on { background:#f5c400; color:#1a1500; }
-  .row .nm { font-size:54px; font-weight:600; line-height:1.05; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:100%; }
+  .row { --base:#2c1466; --fg:#7a5bc4;                       /* default = purple */
+         height:134px; margin-bottom:7px; display:flex; flex-direction:column; align-items:center;
+         justify-content:center; padding:0 22px; box-sizing:border-box; flex:none; position:relative;
+         background: var(--grain), var(--sheen), var(--base); color:var(--fg);
+         box-shadow: inset 0 2px 0 rgba(255,255,255,.10), inset 0 -4px 0 rgba(0,0,0,.28); }
+  .row.on        { --base:#7b3fe4; --fg:#fff; }
+  .row.hockey    { --base:#0b2c7d; --fg:#3e60b0; }
+  .row.hockey.on { --base:#0c6de9; --fg:#fff; }
+  .row.sparkman    { --base:#0e4421; --fg:#3f8f5a; }
+  .row.sparkman.on { --base:#1fb04c; --fg:#fff; }
+  .row.concert     { --base:#5a4700; --fg:#a88e2a; }
+  .row.concert.on  { --base:#f5c400; --fg:#1a1500; }
+  /* white stroke on the selected event (drawn inside the cell so nothing shifts) */
+  .row.on { box-shadow: inset 0 0 0 5px #fff, inset 0 0 26px rgba(255,255,255,.35), inset 0 -4px 0 rgba(0,0,0,.2); z-index:1; }
+  .row .nm { font-size:54px; font-weight:600; line-height:1.05; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:100%;
+             text-shadow:0 2px 3px rgba(0,0,0,.25); }
   .row .tm { font-size:32px; margin-top:4px; white-space:nowrap; }
   #listDots { height:70px; flex:none; display:flex; align-items:center; justify-content:center; }
 
   /* ---------- right: details ---------- */
   #detail { position:absolute; left:661px; top:124px; width:1215px; height:912px; border-radius:44px; overflow:hidden;
-            background:#2f96d4; box-shadow:0 0 0 4px #0b1428; display:flex; flex-direction:column;
-            background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='300' height='300'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 .08 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>"); }
-  #dHead { height:150px; flex:none; background:#0c6de9; color:#fff; display:flex; flex-direction:column; align-items:center;
-           justify-content:center; padding:0 30px; box-sizing:border-box; }
+            background: var(--grain), linear-gradient(180deg, #339cda 0%, #2b8cc9 100%);
+            box-shadow:0 0 0 4px #0b1428, 0 14px 40px rgba(0,0,0,.45), inset 0 8px 24px rgba(0,0,0,.12);
+            display:flex; flex-direction:column; }
+  #dHead { --base:#7b3fe4; --fg:#fff;                           /* matches the selected event's color */
+           height:150px; flex:none; background: var(--grain), var(--sheen), var(--base); color:var(--fg);
+           box-shadow: inset 0 2px 0 rgba(255,255,255,.18), inset 0 -4px 0 rgba(0,0,0,.25);
+           display:flex; flex-direction:column; align-items:center; justify-content:center; padding:0 30px; box-sizing:border-box;
+           transition: background-color .4s ease; }
+  #dHead.hockey   { --base:#0c6de9; }
+  #dHead.sparkman { --base:#1fb04c; }
+  #dHead.concert  { --base:#f5c400; --fg:#1a1500; }
   #dName { font-size:64px; font-weight:700; text-transform:uppercase; line-height:1.05; white-space:nowrap; overflow:hidden;
-           text-overflow:ellipsis; max-width:100%; }
+           text-overflow:ellipsis; max-width:100%; text-shadow:0 2px 4px rgba(0,0,0,.25); }
+  #dHead.concert #dName { text-shadow:none; }
   #dTime { font-size:46px; margin-top:4px; white-space:nowrap; }
   #dBody { flex:1; padding:26px 34px 0; color:#10141c; overflow:hidden; box-sizing:border-box; position:relative; }
   .sec { font-size:50px; font-weight:600; text-transform:uppercase; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-bottom:6px; }
@@ -69,12 +93,12 @@
   #measure { position:absolute; left:-9999px; top:0; width:1147px; visibility:hidden; }
 
   .dots { display:flex; gap:10px; }
-  .dots i { width:34px; height:34px; border-radius:50%; background:#4a5aa8; display:block; }
+  .dots i { width:34px; height:34px; border-radius:50%; background:#4a5aa8; display:block; box-shadow:inset 0 -3px 0 rgba(0,0,0,.2); }
   .dots i.on { background:#0c6de9; }
 
   /* ---------- task-completed drop-down + check-off animation ---------- */
   #drop { position:absolute; z-index:20; left:661px; width:1215px; top:0; transform:translateY(-110%); transition:transform .55s cubic-bezier(.2,.9,.3,1.2);
-          background:#1e9e4a; color:#fff; border-radius:0 0 40px 40px; padding:14px 40px 18px; box-sizing:border-box;
+          background: var(--grain), var(--sheen), #1e9e4a; color:#fff; border-radius:0 0 40px 40px; padding:14px 40px 18px; box-sizing:border-box;
           box-shadow:0 12px 40px rgba(0,0,0,.45); text-align:center; }
   #drop.show { transform:translateY(0); }
   #drop .k { font-size:30px; font-weight:700; letter-spacing:4px; opacity:.85; }
@@ -85,6 +109,7 @@
   @keyframes pop { 0%{transform:scale(1)} 45%{transform:scale(1.7); background:#2ecc71; border-color:#1f7a3a; color:#fff} 100%{transform:scale(1)} }
   .sub.fadein { animation:fadein .9s ease both; }
   @keyframes fadein { from{opacity:0; transform:translateY(-8px)} to{opacity:1; transform:none} }
+  #dbg { position:absolute; z-index:30; right:10px; bottom:4px; font:20px monospace; color:#9fe; background:rgba(0,0,0,.6); padding:2px 8px; display:none; }
 </style>
 </head>
 <body>
@@ -99,6 +124,7 @@
   </div>
   <div id="measure"></div>
   <div id="drop"><div class="k">✓ TASK COMPLETED</div><div class="m" id="dropMsg"></div></div>
+  <div id="dbg"></div>
 </div>
 
 <script>
@@ -110,8 +136,10 @@ var SERVER = '';
   var qs = new URLSearchParams(location.search);
   var server = (qs.get('server') || SERVER || (location.protocol.indexOf('http') === 0 ? location.origin : '')).replace(/\/+$/, '');
   var PAGE_MS = Math.max(4, +(qs.get('page') || 10)) * 1000;
+  var DEBUG = qs.get('debug') === '1';
   var ROWS = 6;                  // events per list page
   var ANIM_MS = 10000;           // how long a task-completed moment holds the screen
+  var SAVE_KEY = 'loadin_events_state_v1';
   var $ = function (s) { return document.querySelector(s); };
 
   // Tomorrow font: use it if the display already has it installed, otherwise load the copy on the Pi.
@@ -125,7 +153,8 @@ var SERVER = '';
     var st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
   })();
 
-  var S = { events: [], ev: 0, pages: [], pg: 0, ok: false, err: '', anim: null, queue: [], known: null, lastFlip: Date.now() };
+  var S = { events: [], ev: 0, pages: [], pg: 0, err: '', anim: null, queue: [], known: null,
+            lastFlip: Date.now(), loads: 0, kept: 0, lastLoad: '', resumed: false, started: Date.now() };
 
   function fit() {
     var s = Math.min(window.innerWidth / 1920, window.innerHeight / 1080), tv = $('#tv');
@@ -137,6 +166,7 @@ var SERVER = '';
 
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function clock(ts) { return new Date(ts * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).toLowerCase(); }
+  function today() { var d = new Date(); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); }
   function shrink(el, max, min) {
     var size = max; el.style.fontSize = size + 'px';
     while (el.scrollWidth > el.clientWidth && size > min) { size -= 2; el.style.fontSize = size + 'px'; }
@@ -145,6 +175,37 @@ var SERVER = '';
     if (n <= 1) return '';
     var h = ''; for (var i = 0; i < n; i++) h += '<i class="' + (i === on ? 'on' : '') + '"></i>';
     return '<div class="dots">' + h + '</div>';
+  }
+  function debug() {
+    if (!DEBUG) return;
+    var el = $('#dbg'); el.style.display = 'block';
+    el.textContent = 'event ' + (S.ev + 1) + '/' + S.events.length + ' · page ' + (S.pg + 1) + '/' + S.pages.length +
+                     ' · loads ' + S.loads + ' · kept-old ' + S.kept + ' · ' + S.lastLoad +
+                     (S.resumed ? ' · resumed' : '') + ' · up ' + Math.round((Date.now() - S.started) / 1000) + 's';
+  }
+
+  // ---- remember position + data so a page reload continues instead of starting over ----
+  function save() {
+    try {
+      localStorage.setItem(SAVE_KEY, JSON.stringify({ day: today(), at: Date.now(), events: S.events,
+        evId: S.events[S.ev] && S.events[S.ev].id, key: pageKey(S.pages[S.pg]) }));
+    } catch (e) {}
+  }
+  function restore() {
+    try {
+      var d = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null');
+      if (!d || d.day !== today() || !Array.isArray(d.events) || !d.events.length) return false;
+      S.events = d.events;
+      S.known = {};
+      S.events.forEach(function (e) { e.checklists.forEach(function (c) { c.items.forEach(function (i) { S.known[i.id] = i.done; }); }); });
+      var idx = S.events.findIndex(function (e) { return e.id === d.evId; });
+      S.ev = idx >= 0 ? idx : 0;
+      S.pages = buildPages(S.events[S.ev]);
+      var k = S.pages.findIndex(function (p) { return pageKey(p) === d.key; });
+      S.pg = k >= 0 ? k : 0;
+      S.resumed = true;
+      return true;
+    } catch (e) { return false; }
   }
 
   // ---- checklist item markup ----
@@ -169,25 +230,27 @@ var SERVER = '';
     if (!ev) return [{ k: 'empty' }];
     if (ev.manager || ev.desc) pages.push({ k: 'details' });
     var m = $('#measure'), body = $('#dBody');
-    var avail = body.clientHeight - 26 - 8;
-    ev.checklists.forEach(function (cl) {
+    var avail = (body.clientHeight || 736) - 26 - 8;
+    ev.checklists.forEach(function (cl, ci) {
       if (!cl.items.length) return;
       m.innerHTML = secHtml(cl, 1, 2);
       var budget = avail - m.offsetHeight - 6;
       var chunks = [], cur = [], used = 0;
       cl.items.forEach(function (it) {
-        m.innerHTML = itemHtml(Object.assign({}, it, it.done ? {} : { by: '', at: 0 }), false);
+        m.innerHTML = itemHtml(it, false);
         var h = m.offsetHeight;
         if (cur.length && used + h > budget) { chunks.push(cur); cur = []; used = 0; }
         cur.push(it); used += h;
       });
       if (cur.length) chunks.push(cur);
-      chunks.forEach(function (items, i) { pages.push({ k: 'check', cl: cl, part: i + 1, parts: chunks.length, items: items }); });
+      chunks.forEach(function (items, i) { pages.push({ k: 'check', ci: ci, cl: cl, part: i + 1, parts: chunks.length, items: items }); });
     });
     m.innerHTML = '';
     if (!pages.length) pages.push({ k: 'none' });
     return pages;
   }
+  // Identifies a page so the rotation can stay on it when fresh data arrives.
+  function pageKey(p) { return !p ? '' : p.k === 'check' ? 'c' + p.ci + ':' + p.cl.name + ':' + p.part : p.k; }
 
   function renderList() {
     var n = S.events.length, start = Math.floor(S.ev / ROWS) * ROWS, html = '';
@@ -203,6 +266,7 @@ var SERVER = '';
 
   function renderDetail(pendingId) {
     var ev = S.events[S.ev], pg = S.pages[S.pg] || { k: 'empty' };
+    $('#dHead').className = (ev && ev.theme) || '';
     if (!ev) {
       $('#dName').textContent = 'No events today';
       $('#dTime').textContent = S.err ? '' : new Date().toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
@@ -229,7 +293,7 @@ var SERVER = '';
     $('#detDots').innerHTML = dots(S.pages.length, S.pg);
   }
 
-  function render(pendingId) { renderList(); renderDetail(pendingId); }
+  function render(pendingId) { renderList(); renderDetail(pendingId); debug(); if (!S.anim) save(); }
 
   // ---- task-completed moment: drop-down, flip to the item's page, check it off ----
   function findItem(itemId) {
@@ -243,7 +307,7 @@ var SERVER = '';
     if (S.anim || !S.queue.length) return;
     var id = S.queue.shift(), f = findItem(id);
     if (!f) return playNext();
-    S.anim = { id: id };
+    S.anim = { id: id, ret: { ev: S.events[S.ev] && S.events[S.ev].id, key: pageKey(S.pages[S.pg]) } };
     S.ev = f.ev;
     S.pages = buildPages(S.events[S.ev]);
     S.pg = Math.max(0, S.pages.findIndex(function (p) { return p.k === 'check' && p.items.some(function (i) { return i.id === id; }); }));
@@ -263,27 +327,60 @@ var SERVER = '';
     }, 1600);
     setTimeout(function () { $('#drop').classList.remove('show'); }, ANIM_MS - 1200);
     setTimeout(function () {
+      var ret = S.anim.ret;
       S.anim = null; S.lastFlip = Date.now();
       if (S.pendingRes) { var r = S.pendingRes; S.pendingRes = null; apply(r); }
+      // resume the normal rotation where it left off
+      var idx = S.events.findIndex(function (e) { return e.id === ret.ev; });
+      if (idx >= 0) {
+        S.ev = idx; S.pages = buildPages(S.events[S.ev]);
+        var k = S.pages.findIndex(function (p) { return pageKey(p) === ret.key; });
+        S.pg = k >= 0 ? k : Math.min(S.pg, S.pages.length - 1);
+      }
+      render();
       playNext();
     }, ANIM_MS);
   }
 
+  // ---- apply fresh data without disturbing the rotation ----
   function apply(res) {
-    var cur = S.events[S.ev] && S.events[S.ev].id;
-    S.events = (res && res.events) || [];
-    S.ok = !!(res && res.ok); S.err = (res && !res.ok && res.error) || '';
+    S.loads++;
+    if (!res || !res.ok || !Array.isArray(res.events)) {
+      // A failed refresh never clears the screen: keep showing the last good data.
+      S.lastLoad = 'error: ' + ((res && res.error) || 'no data');
+      if (!S.events.length) { S.err = (res && res.error) || ''; render(); } else debug();
+      return;
+    }
+    S.err = ''; S.lastLoad = 'ok';
+    var fresh = res.events, prev = {};
+    S.events.forEach(function (e) { prev[e.id] = e; });
+    // If Trello hiccuped and an event came back thinner than before, keep its previous details.
+    fresh = fresh.map(function (e) {
+      var p = prev[e.id];
+      if (p && p.checklists.length && !e.checklists.length) { S.kept++; return Object.assign({}, e, { checklists: p.checklists, manager: e.manager || p.manager, desc: e.desc || p.desc }); }
+      if (p && !e.manager && !e.desc && (p.manager || p.desc)) return Object.assign({}, e, { manager: p.manager, desc: p.desc });
+      return e;
+    });
+    var curId = S.events[S.ev] && S.events[S.ev].id, curKey = pageKey(S.pages[S.pg]), oldEv = S.ev;
     // Spot items that just got checked (not on the first load).
     var now = {};
-    S.events.forEach(function (e) { e.checklists.forEach(function (c) { c.items.forEach(function (i) {
+    fresh.forEach(function (e) { e.checklists.forEach(function (c) { c.items.forEach(function (i) {
       now[i.id] = i.done;
       if (S.known && i.done && S.known[i.id] === false && S.queue.indexOf(i.id) < 0) S.queue.push(i.id);
     }); }); });
-    S.known = now;
-    var idx = S.events.findIndex(function (e) { return e.id === cur; });
-    if (idx < 0) { S.ev = 0; S.pg = 0; } else S.ev = idx;
-    S.pages = buildPages(S.events[S.ev]);
-    if (S.pg >= S.pages.length) S.pg = 0;
+    S.known = Object.assign(S.known || {}, now);
+    S.events = fresh;
+    var idx = S.events.findIndex(function (e) { return e.id === curId; });
+    if (idx >= 0) {
+      S.ev = idx;
+      S.pages = buildPages(S.events[S.ev]);
+      var k = S.pages.findIndex(function (p) { return pageKey(p) === curKey; });
+      S.pg = k >= 0 ? k : Math.min(S.pg, S.pages.length - 1);   // stay on the same page
+    } else {
+      // The event left today's list: carry on with whatever is now in its slot.
+      S.ev = S.events.length ? Math.min(oldEv, S.events.length - 1) : 0;
+      S.pages = buildPages(S.events[S.ev]); S.pg = 0; S.lastFlip = Date.now();
+    }
     render();
     playNext();
   }
@@ -295,11 +392,12 @@ var SERVER = '';
         if (S.anim) { S.pendingRes = res; return; }   // don't interrupt a check-off moment
         apply(res);
       })
-      .catch(function () { if (!S.events.length) { S.err = 'Can’t reach ' + server; render(); } });
+      .catch(function () { S.lastLoad = 'unreachable'; if (!S.events.length) { S.err = 'Can’t reach ' + server; render(); } else debug(); });
   }
 
+  // The rotation runs on its own clock; data refreshes never move it.
   function advance() {
-    if (S.anim || !S.events.length || Date.now() - S.lastFlip < PAGE_MS - 200) return;
+    if (S.anim || !S.events.length || Date.now() - S.lastFlip < PAGE_MS) { debug(); return; }
     S.lastFlip = Date.now();
     S.pg++;
     if (S.pg >= S.pages.length) {
@@ -312,9 +410,17 @@ var SERVER = '';
 
   function fitTabs() { shrink($('#tabL'), 64, 36); shrink($('#tabR'), 64, 36); }
   fitTabs();
+  if (restore()) render();                            // show the last known screen immediately after a reload
   if (document.fonts && document.fonts.load) {
     Promise.all([document.fonts.load("700 64px Tomorrow"), document.fonts.load("600 54px Tomorrow"), document.fonts.load("400 42px Tomorrow")])
-      .then(function () { fitTabs(); S.pages = buildPages(S.events[S.ev]); if (S.pg >= S.pages.length) S.pg = 0; if (!S.anim) render(); })
+      .then(function () {
+        fitTabs();
+        var key = pageKey(S.pages[S.pg]);
+        S.pages = buildPages(S.events[S.ev]);
+        var k = S.pages.findIndex(function (p) { return pageKey(p) === key; });
+        S.pg = k >= 0 ? k : Math.min(S.pg, S.pages.length - 1);
+        if (!S.anim) render();
+      })
       .catch(function () {});
   }
   if (!server) { $('#dName').textContent = 'Set the server address'; return; }
