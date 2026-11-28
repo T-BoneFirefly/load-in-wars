@@ -42,7 +42,7 @@
 
   function drawHat(ctx, w, id) {
     const f = w.face || 1;
-    if (id && !HELMETS[id] && !HARD_HATS[id] && id !== 'hat_thunderbug' && drawImageCosmetic(ctx, w, id)) return;
+    if (id && !HELMETS[id] && !HARD_HATS[id] && drawImageCosmetic(ctx, w, id)) return;
     if (HELMETS[id]) {                                   // Lightning helmet: fuller dome + bolt + visor
       const [shell, bolt] = HELMETS[id];
       ctx.fillStyle = shell; ctx.strokeStyle = 'rgba(0,0,0,.55)'; ctx.lineWidth = 1;
@@ -183,15 +183,15 @@
     ctx.fillStyle = col; ctx.strokeStyle = 'rgba(0,0,0,.6)'; ctx.lineWidth = 1.5;
     ctx.beginPath(); ctx.ellipse(w.x, w.y + 1, R, R, 0, 0, 7); ctx.fill(); ctx.stroke();
     if (look.accessory && look.accessory !== 'acc_foamfinger') drawAccessory(ctx, w, look.accessory);
-    drawHat(ctx, w, look.hat);
     drawEyes(ctx, w, look.eyes);
+    drawHat(ctx, w, look.hat);          // hats sit on top of eyes
     const f = w.face || 1;
     if (w.rope) { ctx.fillStyle = '#f5c518'; ctx.fillRect(w.x + f * 5 - 3, w.y + 1, 6, 5); }
     if (w.taped) {
       ctx.strokeStyle = 'rgba(150,150,160,.95)'; ctx.lineWidth = 3;
       ctx.beginPath(); ctx.moveTo(w.x - 9, w.y - 6); ctx.lineTo(w.x + 9, w.y + 8); ctx.moveTo(w.x + 9, w.y - 6); ctx.lineTo(w.x - 9, w.y + 8); ctx.stroke();
     }
-    const hatTop = look.hat === 'hat_thunderbug' ? 6 : 0;   // keep labels clear of the antennae
+    const hatTop = 0;   // keep labels clear of the antennae
     ctx.font = 'bold 9px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.lineWidth = 3; ctx.strokeStyle = '#000';
     const label = `${w.name} ${w.hp}`, ly = w.y - 14 - hatTop;
     let top = ly + 9;
