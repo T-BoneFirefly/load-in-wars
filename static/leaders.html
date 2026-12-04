@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1920, height=1080">
+<title>Load-In Wars · Crew Credits</title>
+<!--
+  Crew Credits boards: All-Time, This Week (Sunday - Saturday), then the shared Crew Goal.
+   1) Point a display at the Pi directly:   http://<pi-ip>:8090/leaders.html   (loops forever)
+   2) tv.html loads it with ?embed=1: shows each board once, then tells tv.html it's done.
+  Optional URL params:
+    board=15            seconds each board stays up
+    boards=all,week,goal  which boards to show, in order (goal.html is a shortcut for boards=goal)
+    server=...          only needed if this file is hosted somewhere other than the Pi
+  Worms are drawn with the game's renderer using each player's equipped cosmetics.
+-->
+<style>
+  html, body { margin:0; height:100%; background:#000; overflow:hidden; }
+  body { font-family: "Tomorrow", "Segoe UI", system-ui, Arial, sans-serif; color:#fff; }
+  :root {
+    --grain: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='240' height='240'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.95' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 .10 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+    --sheen: linear-gradient(180deg, rgba(255,255,255,.10) 0%, rgba(255,255,255,0) 45%, rgba(0,0,0,.14) 100%);
+  }
+  #tv { position:absolute; left:0; top:0; width:1920px; height:1080px; transform-origin:0 0; overflow:hidden;
+        background-color:#17191d;
+        background-image:
+          url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='300' height='300'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 .22 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>"),
+          radial-gradient(ellipse at 50% 20%, #23262c 0%, #121316 75%); }
+  #tab { position:absolute; top:0; left:50%; transform:translateX(-50%); height:96px; min-width:900px; max-width:1500px; z-index:2;
+         border-radius:0 0 48px 48px; padding:0 60px; box-sizing:border-box;
+         background: var(--grain), var(--sheen), #ffb400; color:#0d0f14;
+         box-shadow: inset 0 -3px 0 rgba(0,0,0,.18), 0 6px 18px rgba(0,0,0,.35);
+         display:flex; flex-direction:column; align-items:center; justify-content:center; white-space:nowrap; }
+  #tab .t { font-size:60px; font-weight:700; text-transform:uppercase; letter-spacing:1px; line-height:1; }
+  #tab .s { font-size:22px; font-weight:600; letter-spacing:4px; text-transform:uppercase; opacity:.7; margin-top:4px; }
+  #tab.week { background: var(--grain), var(--sheen), #3fb3f6; }
+  .view { position:absolute; inset:0; display:none; }
+  .view.on { display:block; }
+  /* ---------- podium (1-3) ---------- */
+  #podium { position:absolute; left:160px; right:160px; top:130px; height:440px; display:flex; align-items:flex-end; justify-content:center; gap:40px; }
+  .pod { width:460px; border-radius:40px; display:flex; flex-direction:column; align-items:center; justify-content:flex-end;
+         padding:0 24px 22px; box-sizing:border-box; position:relative;
+         background: var(--grain), var(--sheen), var(--base);
+         box-shadow: 0 14px 40px rgba(0,0,0,.45), inset 0 2px 0 rgba(255,255,255,.18), inset 0 -5px 0 rgba(0,0,0,.25); }
+  .pod > * { flex:none; }
+  .pod.p1 { --base:#b8860b; height:440px; order:2; box-shadow: inset 0 0 0 5px #ffd76a, 0 14px 40px rgba(0,0,0,.45); }
+  .pod.p2 { --base:#5c6673; height:390px; order:1; }
+  .pod.p3 { --base:#7a4a24; height:365px; order:3; }
+  .pod .rk { position:absolute; top:-30px; left:50%; transform:translateX(-50%); width:72px; height:72px; border-radius:50%;
+             background:#0d0f14; border:4px solid var(--ring); color:var(--ring); font-size:40px; font-weight:800;
+             display:flex; align-items:center; justify-content:center; }
+  .pod.p1 .rk { --ring:#ffd76a; } .pod.p2 .rk { --ring:#d9dee6; } .pod.p3 .rk { --ring:#e0a26a; }
+  .pod canvas { display:block; }
+  .pod .nm { font-size:46px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:100%;
+             text-shadow:0 2px 4px rgba(0,0,0,.35); line-height:1.1; }
+  .pod .ti { font-size:24px; font-style:italic; color:#ffe7a8; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:100%; min-height:30px; }
+  .pod .cr { font-size:56px; font-weight:800; line-height:1.05; margin-top:4px; }
+  .pod .cr small { font-size:24px; font-weight:600; letter-spacing:2px; opacity:.8; margin-left:8px; }
+  /* ---------- rows (4-10) ---------- */
+  #rows { position:absolute; left:160px; right:160px; top:600px; display:grid; grid-template-columns:1fr 1fr;
+          grid-auto-flow:column; grid-template-rows:repeat(4, 78px); gap:10px 40px; }
+  .row { display:flex; align-items:center; gap:18px; padding:0 26px 0 18px; border-radius:22px;
+         background: var(--grain), var(--sheen), #2c1466;
+         box-shadow: inset 0 2px 0 rgba(255,255,255,.10), inset 0 -4px 0 rgba(0,0,0,.28); }
+  .row .rk { width:56px; font-size:38px; font-weight:800; color:#b9a6ff; text-align:center; flex:none; }
+  .row canvas { flex:none; display:block; }
+  .row .who { flex:1; min-width:0; }
+  .row .nm { font-size:36px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; line-height:1.1; }
+  .row .ti { font-size:19px; font-style:italic; color:#ffe7a8; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .row .cr { font-size:40px; font-weight:800; flex:none; }
+  #empty { position:absolute; left:0; right:0; top:400px; text-align:center; font-size:60px; font-weight:600; color:#9aa3b5; display:none; }
+  #empty small { display:block; font-size:32px; margin-top:16px; color:#6d7489; }
+  /* ---------- crew goal strip on the leaderboards ---------- */
+  #strip { position:absolute; left:160px; right:160px; bottom:30px; height:64px; display:none; align-items:center; gap:24px;
+           font-size:30px; font-weight:700; white-space:nowrap; }
+  #strip .lbl { color:#ffd76a; }
+  #strip .b { flex:1; height:34px; border-radius:17px; background:#0b0d12; box-shadow:0 0 0 3px #2a2e36; overflow:hidden; }
+  #strip .b i { display:block; height:100%; background:linear-gradient(180deg,#5fd0ff,#1f8fe0); }
+  #strip em { font-style:normal; color:#3fb3f6; }
+  /* ---------- Crew Goal slide ---------- */
+  #gBig { position:absolute; top:150px; left:0; right:0; text-align:center; }
+  #gBig .n { font-size:190px; font-weight:800; line-height:1; color:#ffd76a; text-shadow:0 6px 20px rgba(0,0,0,.5); }
+  #gBig .l { font-size:40px; font-weight:600; letter-spacing:6px; color:#c9cfdb; }
+  #gNext { position:absolute; top:450px; left:160px; right:160px; text-align:center; font-size:46px; font-weight:600; white-space:nowrap; }
+  #gNext b { color:#3fb3f6; }
+  #gBar { position:absolute; top:540px; left:160px; right:160px; height:90px; border-radius:45px; background:#0b0d12; overflow:hidden;
+          box-shadow: inset 0 4px 12px rgba(0,0,0,.6), 0 0 0 4px #2a2e36; }
+  #gBar .f { height:100%; width:0; border-radius:45px; background:linear-gradient(180deg,#5fd0ff,#1f8fe0);
+             box-shadow: inset 0 3px 0 rgba(255,255,255,.3); transition: width 1.6s cubic-bezier(.2,.8,.3,1); }
+  #gBar .x { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:44px; font-weight:800;
+             text-shadow:0 2px 6px rgba(0,0,0,.6); }
+  #gRoad { position:absolute; top:700px; left:160px; right:160px; height:300px; }
+  #gRoad .line { position:absolute; top:66px; height:10px; background:#2a2e36; border-radius:5px; }
+  #gRoad .line i { display:block; height:100%; background:#ffb400; border-radius:5px; }
+  #gStops { position:absolute; inset:0; display:flex; justify-content:space-between; }
+  .stop { width:300px; text-align:center; }
+  .stop .dot { width:140px; height:140px; margin:0 auto; border-radius:50%; display:flex; align-items:center; justify-content:center;
+               font-size:52px; font-weight:800; background:#2a2e36; border:6px solid #3a3f4a; box-sizing:border-box; color:#6d7489; position:relative; }
+  .stop.done .dot { background:#ffb400; border-color:#ffd76a; color:#0d0f14; font-size:60px; }
+  .stop.cur .dot { background:#0c6de9; border-color:#5fd0ff; color:#fff; box-shadow:0 0 40px rgba(63,179,246,.7); }
+  .stop .nm { font-size:36px; font-weight:700; margin-top:14px; line-height:1.1; }
+  .stop .need { font-size:28px; color:#9aa3b5; }
+  .stop.done .need { color:#ffd76a; } .stop.cur .need { color:#5fd0ff; }
+  .stop.fresh .dot { animation: glow 1.4s ease-in-out infinite alternate; }
+  @keyframes glow { from { box-shadow:0 0 10px rgba(255,215,106,.4); } to { box-shadow:0 0 60px rgba(255,215,106,1); } }
+  #gWeek { position:absolute; left:40px; bottom:14px; font-size:26px; color:#9aa3b5; }
+  /* "Unlocked!" moment */
+  #gBurst { position:absolute; inset:0; z-index:5; display:none; align-items:center; justify-content:center; flex-direction:column;
+            background: radial-gradient(ellipse at center, rgba(255,180,0,.30) 0%, rgba(255,180,0,0) 60%), #121316; }
+  #gBurst.on { display:flex; animation: burstIn .6s cubic-bezier(.2,.9,.3,1.3) both; }
+  #gBurst .k { font-size:54px; font-weight:700; letter-spacing:10px; color:#ffd76a; }
+  #gBurst .a { font-size:150px; font-weight:800; line-height:1.05; text-transform:uppercase; text-align:center; padding:0 80px;
+               text-shadow:0 8px 30px rgba(0,0,0,.6); }
+  #gBurst .s { font-size:40px; color:#c9cfdb; margin-top:10px; }
+  @keyframes burstIn { from { opacity:0; transform:scale(1.15); } to { opacity:1; transform:none; } }
+  #foot { position:absolute; right:40px; bottom:14px; font-size:22px; color:#6d7489; }
+</style>
+</head>
+<body>
+<div id="tv">
+  <div id="tab"><div class="t" id="tabT">Crew Credits</div><div class="s" id="tabS"></div></div>
+  <div class="view" id="vBoard">
+    <div id="podium"></div>
+    <div id="rows"></div>
+    <div id="empty"></div>
+    <div id="strip"><div class="lbl">CREW GOAL</div><div class="b"><i id="stripFill"></i></div><div id="stripTxt"></div></div>
+  </div>
+  <div class="view" id="vGoal">
+    <div id="gBig"><div class="n" id="gNum">0</div><div class="l">CREW CREDITS EARNED TOGETHER</div></div>
+    <div id="gNext"></div>
+    <div id="gBar"><div class="f" id="gFill"></div><div class="x" id="gBarTxt"></div></div>
+    <div id="gRoad"><div class="line" id="gLine"><i id="gLineFill"></i></div><div id="gStops"></div></div>
+    <div id="gWeek"></div>
+    <div id="gBurst"><div class="k">✓ CREW UNLOCKED</div><div class="a" id="gBurstName"></div><div class="s">New arena available in Load-In Wars</div></div>
+  </div>
+  <div id="foot"></div>
+</div>
+<script>
+// ===== CONFIG: set this when uploading the file to FanConnect (leave '' when served from the Pi) =====
+var SERVER = '';
+// =====================================================================================================
+(function () {
+  'use strict';
+  var qs = new URLSearchParams(location.search);
+  var server = (qs.get('server') || SERVER || (location.protocol.indexOf('http') === 0 ? location.origin : '')).replace(/\/+$/, '');
+  var EMBED = qs.get('embed') === '1';
+  var BOARD_MS = Math.max(5, +(qs.get('board') || 15)) * 1000;
+  var BOARDS = (qs.get('boards') || 'all,week,goal').split(',').map(function (s) { return s.trim(); })
+                 .filter(function (s) { return s === 'all' || s === 'week' || s === 'goal'; });
+  if (!BOARDS.length) BOARDS = ['all', 'week', 'goal'];
+  var BURST_MS = 4500;          // how long the "Unlocked!" moment shows before the goal slide
+  var $ = function (s) { return document.getElementById(s); };
+  function tell(state) { if (EMBED && window.parent !== window) window.parent.postMessage({ loadin: 'lb', state: state }, '*'); }
+  function fit() {
+    var s = Math.min(window.innerWidth / 1920, window.innerHeight / 1080), tv = $('tv');
+    tv.style.transform = 'scale(' + s + ')';
+    tv.style.left = ((window.innerWidth - 1920 * s) / 2) + 'px';
+    tv.style.top = ((window.innerHeight - 1080 * s) / 2) + 'px';
+  }
+  window.addEventListener('resize', fit); fit();
+  if (!server) { $('tabT').textContent = 'Set the server address'; tell('none'); return; }
+  // Tomorrow font: installed copy if present, otherwise the one on the Pi (same as Today's Events).
+  (function () {
+    var w = { Regular: 400, SemiBold: 600, Bold: 700, ExtraBold: 800 }, css = '';
+    Object.keys(w).forEach(function (n) {
+      css += "@font-face{font-family:'Tomorrow';font-weight:" + w[n] + ";font-style:normal;font-display:block;" +
+             "src:local('Tomorrow " + n + "'),local('Tomorrow-" + n + "')," +
+             "url('" + server + "/fonts/Tomorrow-" + n + ".ttf') format('truetype');}";
+    });
+    var st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
+  })();
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function num(n) { return (+n || 0).toLocaleString('en-US'); }
+  function short(n) { return n >= 1000 && n % 100 === 0 ? (n / 1000) + 'K' : String(n); }
+  function load(src, cb) {
+    var s = document.createElement('script'); s.src = server + '/' + src + '?v=' + Date.now();
+    s.onload = cb; s.onerror = function () { cb(); };   // without the renderer the boards still work, just no worms
+    document.head.appendChild(s);
+  }
+  function getJSON(path) { return fetch(server + path, { cache: 'no-store' }).then(function (r) { return r.json(); }); }
+  load('core.js', function () { load('render.js', start); });
+
+  function start() {
+    var RV = window.LoadInRender;
+    var WORM_TEAM = 1;     // Blue: players don't have a permanent team color
+    var looks = {}, data = null, drawn = [], burstShown = {};
+    // ---------- worms ----------
+    function paint(cv, pid) {
+      if (!RV || !RV.paintWorm) return;
+      var ctx = cv.getContext('2d'), s = cv.width / 36;
+      var look = Object.assign({}, looks[String(pid)] || {});
+      delete look.title_text;          // titles are shown as text under the name instead
+      ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cv.width, cv.height);
+      ctx.setTransform(s, 0, 0, s, 0, 0);
+      var w = { id: pid, x: 18, y: 21, team: WORM_TEAM, alive: true, face: 1, hp: 0, name: '', hideName: true };
+      try { RV.paintWorm(ctx, w, look, performance.now(), false); } catch (e) {}
+    }
+    function repaint() { drawn.forEach(function (d) { paint(d.cv, d.pid); }); }
+    function titleOf(pid) { return (looks[String(pid)] || {}).title_text || ''; }
+    // ---------- crew goal math (progress from the last unlock to the next one) ----------
+    function goal() {
+      var g = (data && data.crew) || {}, n = g.next;
+      if (!n) return { pct: 100, total: g.credits || 0, done: true };
+      var span = Math.max(1, n.needed - (n.from || 0));
+      var into = Math.max(0, (g.credits || 0) - (n.from || 0));
+      return { pct: Math.min(100, into / span * 100), total: g.credits || 0, into: into, span: span, name: n.name, toGo: n.to_go };
+    }
+    function hasGoal() { return !!(data && data.crew && (data.crew.maps || []).length); }
+    function setTab(cls, t, s) { $('tab').className = cls; $('tabT').textContent = t; $('tabS').textContent = s; }
+    function show(view) { $('vBoard').classList.toggle('on', view === 'board'); $('vGoal').classList.toggle('on', view === 'goal'); }
+    // ---------- leaderboards ----------
+    function renderBoard(kind) {
+      var week = kind === 'week', list = (data && data[week ? 'week' : 'all_time']) || [];
+      if (week) setTab('week', 'Week of ' + ((data && data.week_of) || ''), 'Crew Credits · Sunday – Saturday');
+      else setTab('', 'All-Time Crew Credits', 'Top crew since day one');
+      drawn = [];
+      var pod = '', rows = '';
+      list.forEach(function (p, i) {
+        if (i < 3) {
+          var sz = i === 0 ? 270 : 220;
+          pod += '<div class="pod p' + (i + 1) + '"><div class="rk">' + p.rank + '</div>' +
+                 '<canvas data-pid="' + p.id + '" width="' + sz + '" height="' + sz + '"></canvas>' +
+                 '<div class="nm">' + esc(p.name) + '</div><div class="ti">' + esc(titleOf(p.id)) + '</div>' +
+                 '<div class="cr">' + num(p.credits) + '<small>CREDITS</small></div></div>';
+        } else {
+          rows += '<div class="row"><div class="rk">' + p.rank + '</div>' +
+                  '<canvas data-pid="' + p.id + '" width="76" height="76"></canvas>' +
+                  '<div class="who"><div class="nm">' + esc(p.name) + '</div>' +
+                  (titleOf(p.id) ? '<div class="ti">' + esc(titleOf(p.id)) + '</div>' : '') + '</div>' +
+                  '<div class="cr">' + num(p.credits) + '</div></div>';
+        }
+      });
+      $('podium').innerHTML = pod; $('rows').innerHTML = rows;
+      var em = $('empty');
+      if (!list.length) {
+        em.style.display = 'block';
+        em.innerHTML = (week ? 'No Crew Credits yet this week' : 'No Crew Credits yet') + '<small>Check off Trello items to get on the board</small>';
+      } else em.style.display = 'none';
+      // crew goal strip
+      if (hasGoal()) {
+        var g = goal();
+        $('strip').style.display = 'flex';
+        $('stripFill').style.width = g.pct + '%';
+        $('stripTxt').innerHTML = g.done ? num(g.total) + ' · <em>All arenas unlocked</em>'
+                                         : num(g.total) + ' · ' + num(g.toGo) + ' to <em>' + esc(g.name) + '</em>';
+        $('foot').style.display = 'none';
+      } else { $('strip').style.display = 'none'; $('foot').style.display = 'block'; }
+      show('board');
+      document.querySelectorAll('canvas[data-pid]').forEach(function (cv) {
+        var d = { cv: cv, pid: +cv.getAttribute('data-pid') }; drawn.push(d); paint(d.cv, d.pid);
+      });
+      setTimeout(repaint, 800); setTimeout(repaint, 2500);   // picture cosmetics finish loading
+    }
+    // ---------- Crew Goal slide ----------
+    function renderGoal() {
+      var c = data.crew, g = goal(), maps = c.maps || [];
+      setTab('', 'Crew Goal', 'Shared Crew Credits · Unlock new arenas');
+      $('gNum').textContent = num(g.total);
+      if (g.done) {
+        $('gNext').innerHTML = '<b>Every arena unlocked</b> · nice work, crew';
+        $('gBarTxt').textContent = num(g.total) + ' Crew Credits';
+      } else {
+        $('gNext').innerHTML = 'Next unlock: <b>' + esc(g.name) + '</b> · ' + num(g.toGo) + ' credit' + (g.toGo === 1 ? '' : 's') + ' to go';
+        $('gBarTxt').textContent = num(g.into) + ' / ' + num(g.span) + ' toward ' + g.name;
+      }
+      var fill = $('gFill'); fill.style.transition = 'none'; fill.style.width = '0';
+      void fill.offsetWidth; fill.style.transition = ''; fill.style.width = g.pct + '%';
+      // unlock track
+      var curIdx = maps.findIndex(function (m) { return !m.unlocked; }), h = '';
+      maps.forEach(function (m, i) {
+        var cls = m.unlocked ? 'done' : (i === curIdx ? 'cur' : '');
+        if (m.unlocked && m.name === c.recent_unlock) cls += ' fresh';
+        h += '<div class="stop ' + cls + '"><div class="dot">' + (m.unlocked ? '✓' : short(m.needed)) + '</div>' +
+             '<div class="nm">' + esc(m.name) + '</div><div class="need">' +
+             (m.unlocked ? num(m.needed) + ' · Unlocked' : (i === curIdx ? 'Up next' : 'Locked')) + '</div></div>';
+      });
+      $('gStops').innerHTML = h;
+      // the connecting line runs dot-center to dot-center; the gold part reaches the last unlocked arena
+      var n = maps.length, line = $('gLine');
+      if (n > 1) {
+        var stopW = 300;          // #gRoad is 1600px wide
+        line.style.display = 'block'; line.style.left = (stopW / 2) + 'px'; line.style.right = (stopW / 2) + 'px';
+        var last = -1; maps.forEach(function (m, i) { if (m.unlocked) last = i; });
+        $('gLineFill').style.width = (last <= 0 ? 0 : last / (n - 1) * 100) + '%';
+      } else line.style.display = 'none';
+      $('gWeek').textContent = (c.week > 0 ? '+' + num(c.week) : 'No new credits') + ' this week';
+      $('foot').style.display = 'block';
+      $('gBurst').classList.remove('on');
+      show('goal');
+    }
+    // ---------- rotation ----------
+    function fetchAll() {
+      return Promise.all([getJSON('/api/leaderboard'), getJSON('/api/looks').catch(function () { return {}; })])
+        .then(function (r) { data = r[0]; looks = (r[1] && typeof r[1] === 'object') ? r[1] : {}; });
+    }
+    function fontsReady() {
+      if (!document.fonts || !document.fonts.load) return Promise.resolve();
+      return Promise.race([
+        Promise.all([document.fonts.load('700 60px Tomorrow'), document.fonts.load('800 56px Tomorrow')]).catch(function () {}),
+        new Promise(function (ok) { setTimeout(ok, 3000); })
+      ]);
+    }
+    // Boards worth showing right now: leaderboards only once someone has credits; goal whenever arenas exist.
+    function plan() {
+      var anyone = data && data.ok && (data.all_time || []).length;
+      return BOARDS.filter(function (b) { return b === 'goal' ? hasGoal() : anyone; });
+    }
+    function step(list, i) {
+      if (i >= list.length) { if (EMBED) tell('done'); else cycle(); return; }
+      var b = list[i];
+      if (b === 'goal') {
+        var fresh = data.crew.recent_unlock;
+        if (fresh && !burstShown[fresh]) {            // "Unlocked!" moment, once per unlock per page load
+          burstShown[fresh] = true;
+          renderGoal();
+          $('gBurstName').textContent = fresh;
+          $('gBurst').classList.add('on');
+          if (i === 0) tell('ready');
+          setTimeout(function () {
+            $('gBurst').classList.remove('on');
+            setTimeout(function () { step(list, i + 1); }, BOARD_MS);
+          }, BURST_MS);
+          return;
+        }
+        renderGoal();
+      } else renderBoard(b);
+      if (i === 0) tell('ready');
+      setTimeout(function () { step(list, i + 1); }, BOARD_MS);
+    }
+    function cycle() {
+      fetchAll().then(fontsReady).then(function () {
+        var list = plan();
+        if (!list.length) {
+          if (EMBED) { tell('none'); return; }
+          renderBoard('all'); setTimeout(cycle, BOARD_MS * 2); return;
+        }
+        step(list, 0);
+      }).catch(function () {
+        if (EMBED) tell('none'); else { setTab('', 'Can’t reach server', server); show('board'); setTimeout(cycle, 30000); }
+      });
+    }
+    $('foot').textContent = 'Earn Crew Credits by checking off Trello items';
+    cycle();
+    if (!EMBED) setTimeout(function () { location.reload(); }, 6 * 3600 * 1000);
+  }
+})();
+</script>
+</body>
+</html>

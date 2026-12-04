@@ -45,6 +45,21 @@ CATALOG = [
     ("trail_smoke", "Smoke Trail", "trail", 15, "universal"),
     ("trail_confetti", "Confetti Trail", "trail", 15, "universal"),
     ("emote_worm", "Worm Dance", "emote", 25, "universal"),
+    ("hat_wizard", "Wizard Hat", "hat", 10, "universal"),
+    ("eyes_anime_blue", "Anime Eyes (Blue)", "eyes", 5, "universal"),
+    ("eyes_anime_brown", "Anime Eyes (Brown)", "eyes", 5, "universal"),
+    ("eyes_anime_green", "Anime Eyes (Green)", "eyes", 5, "universal"),
+    ("eyes_anime_purple", "Anime Eyes (Purple)", "eyes", 5, "universal"),
+    ("eyes_anime_red", "Anime Eyes (Red)", "eyes", 5, "universal"),
+    ("acc_blush_pink", "Blush (Pink)", "accessory", 5, "universal"),
+    ("acc_blush_rouge", "Blush (Rouge)", "accessory", 5, "universal"),
+    # ---- Winter 2026 (seasonal) ----
+    ("hat_beanie_pink", "Beanie (Pink)", "hat", 5, "universal"),
+    ("hat_beanie_teal", "Beanie (Teal)", "hat", 5, "universal"),
+    ("hat_beanie_red", "Beanie (Red)", "hat", 5, "universal"),
+    ("hat_beanie_yellow", "Beanie (Yellow)", "hat", 5, "universal"),
+    ("hat_elf", "Elf Hat", "hat", 10, "universal"),
+    ("hat_winter", "Winter Hat", "hat", 10, "universal"),
     # ---- Hockey ----
     ("acc_foamfinger", "Foam Finger", "accessory", 5, "hockey"),
     ("acc_facepaint", "Face Paint", "accessory", 5, "hockey"),
@@ -69,6 +84,18 @@ CATALOG = [
 ]
 
 
+# Seasonal releases. Items in a season can only be bought while it's active; owners keep them forever.
+# To end a season, set "active": False and restart the service.
+SEASONS = {
+    "winter2026": {"name": "Winter 2026", "active": True},
+}
+SEASON_OF = {i: "winter2026" for i in ("hat_beanie_pink", "hat_beanie_teal", "hat_beanie_red", "hat_beanie_yellow",
+                                       "hat_elf", "hat_winter")}
+def season_info(sid):
+    if not sid:
+        return None
+    s = SEASONS.get(sid, {})
+    return {"id": sid, "name": s.get("name", sid), "active": bool(s.get("active"))}
 def rarity(cost):
     if cost >= 40:
         return "Legendary"
@@ -83,9 +110,13 @@ def rarity(cost):
 
 def seed(c):
     """Load/refresh the cosmetic catalog, add Trello tables, start the Trello watcher. Safe on every startup."""
+    try:
+        c.execute("ALTER TABLE cosmetics ADD COLUMN season TEXT")   # one-time upgrade for existing databases
+    except Exception:
+        pass
     c.executemany(
-        "INSERT OR REPLACE INTO cosmetics(id, name, category, cost, currency_type) VALUES(?,?,?,?,?)",
-        CATALOG,
+        "INSERT OR REPLACE INTO cosmetics(id, name, category, cost, currency_type, season) VALUES(?,?,?,?,?,?)",
+        [row + (SEASON_OF.get(row[0]),) for row in CATALOG],
     )
     import trello_watcher
     trello_watcher.ensure_schema(c)
@@ -114,13 +145,13 @@ def log_reward(c, pid, text):
 
 def get_inventory(c, pid):
     rows = c.execute(
-        "SELECT i.cosmetic_id, i.equipped, i.unlocked_at, k.name, k.category, k.cost, k.currency_type "
+        "SELECT i.cosmetic_id, i.equipped, i.unlocked_at, k.name, k.category, k.cost, k.currency_type, k.season "
         "FROM player_inventory i JOIN cosmetics k ON k.id = i.cosmetic_id "
         "WHERE i.player_id=? ORDER BY k.category, k.name",
         (pid,),
     ).fetchall()
     return [{"id": r[0], "equipped": bool(r[1]), "unlocked_at": r[2], "name": r[3], "category": r[4],
-             "rarity": rarity(r[5]), "currency": r[6]} for r in rows]
+             "rarity": rarity(r[5]), "currency": r[6], "season": season_info(r[7])} for r in rows]
 
 
 def equipped_map(c, pid):
@@ -176,9 +207,12 @@ def handle(handler, method, parts, c):
         tokens = get_tokens(c, me["id"])
         owned = {r[0] for r in c.execute("SELECT cosmetic_id FROM player_inventory WHERE player_id=?", (me["id"],))}
         items = []
-        for r in c.execute("SELECT id, name, category, cost, currency_type FROM cosmetics ORDER BY currency_type, cost, name"):
+        for r in c.execute("SELECT id, name, category, cost, currency_type, season FROM cosmetics ORDER BY currency_type, cost, name"):
+            sea = season_info(r[5])
+            if sea and not sea["active"] and r[0] not in owned:
+                continue                      # past seasonal items are hidden unless you already own them
             items.append({"id": r[0], "name": r[1], "category": r[2], "cost": r[3], "currency": r[4],
-                          "rarity": rarity(r[3]), "owned": r[0] in owned,
+                          "rarity": rarity(r[3]), "owned": r[0] in owned, "season": sea,
                           "affordable": tokens.get(r[4], 0) >= r[3]})
         return {"tokens": tokens, "items": items}
 
@@ -192,9 +226,12 @@ def handle(handler, method, parts, c):
         # body: {"id": "<cosmetic id>"}
         me = handler.me(c)
         item_id = str(handler.body().get("id", ""))
-        item = c.execute("SELECT id, name, cost, currency_type FROM cosmetics WHERE id=?", (item_id,)).fetchone()
+        item = c.execute("SELECT id, name, cost, currency_type, season FROM cosmetics WHERE id=?", (item_id,)).fetchone()
         if not item:
             return {"ok": False, "error": "Unknown item"}
+        sea = season_info(item[4])
+        if sea and not sea["active"]:
+            return {"ok": False, "error": f"{sea['name']} items are no longer available"}
         if c.execute("SELECT 1 FROM player_inventory WHERE player_id=? AND cosmetic_id=?", (me["id"], item_id)).fetchone():
             return {"ok": False, "error": "You already own this"}
         cost, cur = item[2], item[3]
@@ -316,6 +353,9 @@ def handle(handler, method, parts, c):
         except ValueError as e:
             return {"ok": False, "error": str(e)}
         return {"ok": False, "error": "Unknown admin action"}
+    if method == "GET" and p0 == "leaderboard":
+        import leaderboard
+        return leaderboard.summary(c)
 
     # Trello linking, crew progress, watcher status
     import trello_watcher

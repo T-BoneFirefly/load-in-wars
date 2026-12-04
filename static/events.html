@@ -12,6 +12,7 @@
     page=10    seconds each detail page stays up
     debug=1    show rotation/refresh status in the corner
   Colors: hockey = blue, Sparkman = green, concert = yellow, everything else = purple.
+  Long descriptions continue on extra "Event Details (2/3)" pages instead of being cut off.
 -->
 <style>
   html, body { margin:0; height:100%; background:#000; overflow:hidden; }
@@ -25,7 +26,6 @@
         background-image:
           url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='300' height='300'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 .22 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>"),
           radial-gradient(ellipse at 30% 20%, #23262c 0%, #121316 75%); }
-
   .tab { position:absolute; top:0; height:88px; border-radius:0 0 44px 44px;
          background: var(--grain), var(--sheen), #3fb3f6;
          box-shadow: inset 0 -3px 0 rgba(0,0,0,.18), 0 6px 18px rgba(0,0,0,.35);
@@ -33,7 +33,6 @@
          font-size:64px; letter-spacing:1px; text-transform:uppercase; white-space:nowrap; overflow:hidden; padding:0 24px; box-sizing:border-box; }
   #tabL { left:29px; width:591px; }
   #tabR { left:958px; width:674px; height:94px; }
-
   /* ---------- left: event list ---------- */
   #list { position:absolute; left:29px; top:124px; width:591px; height:914px; border-radius:44px; overflow:hidden;
           background: var(--grain), linear-gradient(180deg, #3aa2e0, #2f8fcc); display:flex; flex-direction:column;
@@ -57,7 +56,6 @@
              text-shadow:0 2px 3px rgba(0,0,0,.25); }
   .row .tm { font-size:32px; margin-top:4px; white-space:nowrap; }
   #listDots { height:70px; flex:none; display:flex; align-items:center; justify-content:center; }
-
   /* ---------- right: details ---------- */
   #detail { position:absolute; left:661px; top:124px; width:1215px; height:912px; border-radius:44px; overflow:hidden;
             background: var(--grain), linear-gradient(180deg, #339cda 0%, #2b8cc9 100%);
@@ -78,24 +76,22 @@
   #dBody { flex:1; padding:26px 34px 0; color:#10141c; overflow:hidden; box-sizing:border-box; position:relative; }
   .sec { font-size:50px; font-weight:600; text-transform:uppercase; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-bottom:6px; }
   .sec span { font-weight:400; text-transform:none; }
-  .em { font-size:44px; margin-bottom:4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .desc { font-size:42px; line-height:1.55; white-space:pre-line;
-          display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:7; overflow:hidden; }
+  .em { font-size:39px; margin-bottom:4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  /* no line limit: anything that doesn't fit continues on the next Event Details page */
+  .desc { font-size:37px; line-height:1.45; white-space:pre-line; overflow-wrap:anywhere; }
   /* checklist items: long names wrap, continuation lines indent past the checkbox */
-  .it { display:flex; align-items:flex-start; font-size:42px; line-height:54px; padding:5px 8px; margin:0 -8px; border-radius:10px; }
+  .it { display:flex; align-items:flex-start; font-size:37px; line-height:48px; padding:4px 8px; margin:0 -8px; border-radius:10px; }
   .it .tx { flex:1; min-width:0; overflow-wrap:anywhere; }
-  .box { flex:none; width:32px; height:32px; border:3px solid #10141c; border-radius:4px; box-sizing:border-box;
-         margin:11px 16px 0 0; text-align:center; font-size:26px; line-height:26px; font-weight:700; }
+  .box { flex:none; width:28px; height:28px; border:3px solid #10141c; border-radius:4px; box-sizing:border-box;
+         margin:10px 14px 0 0; text-align:center; font-size:22px; line-height:22px; font-weight:700; }
   .it.done .box { background:#dfe8f4; border-color:#7d8fa8; color:#1f7a3a; }
-  .sub { font-size:32px; line-height:42px; padding:0 0 6px 56px; overflow-wrap:anywhere; }
+  .sub { font-size:28px; line-height:36px; padding:0 0 5px 50px; overflow-wrap:anywhere; }
   .none { font-size:44px; margin-top:10px; }
   #detDots { height:86px; flex:none; display:flex; align-items:center; justify-content:center; }
   #measure { position:absolute; left:-9999px; top:0; width:1147px; visibility:hidden; }
-
   .dots { display:flex; gap:10px; }
   .dots i { width:34px; height:34px; border-radius:50%; background:#4a5aa8; display:block; box-shadow:inset 0 -3px 0 rgba(0,0,0,.2); }
   .dots i.on { background:#0c6de9; }
-
   /* ---------- task-completed drop-down + check-off animation ---------- */
   #drop { position:absolute; z-index:20; left:661px; width:1215px; top:0; transform:translateY(-110%); transition:transform .55s cubic-bezier(.2,.9,.3,1.2);
           background: var(--grain), var(--sheen), #1e9e4a; color:#fff; border-radius:0 0 40px 40px; padding:14px 40px 18px; box-sizing:border-box;
@@ -126,7 +122,6 @@
   <div id="drop"><div class="k">✓ TASK COMPLETED</div><div class="m" id="dropMsg"></div></div>
   <div id="dbg"></div>
 </div>
-
 <script>
 // ===== CONFIG: set this when uploading the file to FanConnect (leave '' when served from the Pi) =====
 var SERVER = '';
@@ -141,7 +136,6 @@ var SERVER = '';
   var ANIM_MS = 10000;           // how long a task-completed moment holds the screen
   var SAVE_KEY = 'loadin_events_state_v1';
   var $ = function (s) { return document.querySelector(s); };
-
   // Tomorrow font: use it if the display already has it installed, otherwise load the copy on the Pi.
   (function () {
     var w = { Regular: 400, Medium: 500, SemiBold: 600, Bold: 700, ExtraBold: 800, Black: 900 }, css = '';
@@ -152,10 +146,8 @@ var SERVER = '';
     });
     var st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
   })();
-
   var S = { events: [], ev: 0, pages: [], pg: 0, err: '', anim: null, queue: [], known: null,
             lastFlip: Date.now(), loads: 0, kept: 0, lastLoad: '', resumed: false, started: Date.now() };
-
   function fit() {
     var s = Math.min(window.innerWidth / 1920, window.innerHeight / 1080), tv = $('#tv');
     tv.style.transform = 'scale(' + s + ')';
@@ -163,7 +155,6 @@ var SERVER = '';
     tv.style.top = ((window.innerHeight - 1080 * s) / 2) + 'px';
   }
   window.addEventListener('resize', fit); fit();
-
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function clock(ts) { return new Date(ts * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).toLowerCase(); }
   function today() { var d = new Date(); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); }
@@ -183,7 +174,6 @@ var SERVER = '';
                      ' · loads ' + S.loads + ' · kept-old ' + S.kept + ' · ' + S.lastLoad +
                      (S.resumed ? ' · resumed' : '') + ' · up ' + Math.round((Date.now() - S.started) / 1000) + 's';
   }
-
   // ---- remember position + data so a page reload continues instead of starting over ----
   function save() {
     try {
@@ -207,7 +197,6 @@ var SERVER = '';
       return true;
     } catch (e) { return false; }
   }
-
   // ---- checklist item markup ----
   function subHtml(it) {
     if (!(it.by || it.at)) return '';
@@ -223,14 +212,56 @@ var SERVER = '';
     var done = cl.items.filter(function (i) { return i.done && i.id !== pendingId; }).length;
     return '<div class="sec">' + esc(cl.name) + ' <span>(' + (parts > 1 ? part + '/' + parts : done + '/' + cl.items.length + ' done') + ')</span></div>';
   }
-
-  // ---- detail pages: details page, then each checklist split by measured height ----
+  // ---- Event Details markup (page 1 has the Event Manager line; every page gets its share of the description) ----
+  function detailsHtml(ev, part, parts, text) {
+    return '<div class="sec">Event Details' + (parts > 1 ? ' <span>(' + part + '/' + parts + ')</span>' : '') + '</div>' +
+           (part === 1 && ev.manager ? '<div class="em">Event Manager: ' + esc(ev.manager) + '</div>' : '') +
+           (text ? '<div class="desc">' + esc(text) + '</div>' : '');
+  }
+  // Split the description across as many pages as it needs. Breaks go between paragraphs/bullets first,
+  // then between sentences, and only between words if a single sentence is taller than a page.
+  function splitDesc(ev, avail) {
+    var m = $('#measure'), pages = [], cur = [];
+    var queue = String(ev.desc || '').replace(/\r/g, '').split('\n');
+    function tall(text) { m.innerHTML = detailsHtml(ev, pages.length ? 2 : 1, 2, text); return m.offsetHeight; }
+    function flush() { pages.push(cur.join('\n').replace(/^\n+|\n+$/g, '')); cur = []; }
+    function cut(b, lead) {   // biggest leading piece of an oversized block that fits after `lead` on this page
+      var pre = lead ? lead + '\n' : '';
+      var pieces = b.match(/[^.!?]+[.!?]+["')\]]*\s*|[^.!?]+$/g) || [b];
+      if (pieces.length < 2 || (!lead && tall(pieces[0]) > avail)) pieces = b.match(/\S+\s*/g) || [b];
+      var acc = '';
+      for (var i = 0; i < pieces.length; i++) { if (tall(pre + acc + pieces[i]) > avail) break; acc += pieces[i]; }
+      if (!acc && !lead) acc = pieces[0];   // a single word wider than a page: show it anyway
+      return [acc.replace(/\s+$/, ''), b.slice(acc.length).replace(/^\s+/, '')];
+    }
+    function fitsOnOwnPage(b) { m.innerHTML = detailsHtml(ev, 2, 2, b); return m.offsetHeight <= avail; }
+    var guard = 0;
+    while (queue.length && guard++ < 2000) {
+      var b = queue.shift();
+      if (!cur.length && !b.trim()) continue;                  // never start a page with a blank line
+      if (tall(cur.concat([b]).join('\n')) <= avail) { cur.push(b); continue; }
+      if (cur.length && fitsOnOwnPage(b)) { flush(); queue.unshift(b); continue; }   // short paragraph: keep it whole
+      // Paragraph taller than a page: fill the rest of this page with its first sentences.
+      var r = cut(b, cur.join('\n'));
+      if (!r[0]) { flush(); queue.unshift(b); continue; }     // not even one sentence fits here
+      cur.push(r[0]); flush();
+      if (r[1]) queue.unshift(r[1]);
+    }
+    if (cur.length) flush();
+    pages = pages.filter(function (t) { return t.trim(); });
+    if (!pages.length) pages = [''];                          // manager only, no description
+    return pages;
+  }
+  // ---- detail pages: details pages, then each checklist split by measured height ----
   function buildPages(ev) {
     var pages = [];
     if (!ev) return [{ k: 'empty' }];
-    if (ev.manager || ev.desc) pages.push({ k: 'details' });
     var m = $('#measure'), body = $('#dBody');
     var avail = (body.clientHeight || 736) - 26 - 8;
+    if (ev.manager || ev.desc) {
+      var parts = splitDesc(ev, avail);
+      parts.forEach(function (text, i) { pages.push({ k: 'details', part: i + 1, parts: parts.length, text: text }); });
+    }
     ev.checklists.forEach(function (cl, ci) {
       if (!cl.items.length) return;
       m.innerHTML = secHtml(cl, 1, 2);
@@ -250,8 +281,12 @@ var SERVER = '';
     return pages;
   }
   // Identifies a page so the rotation can stay on it when fresh data arrives.
-  function pageKey(p) { return !p ? '' : p.k === 'check' ? 'c' + p.ci + ':' + p.cl.name + ':' + p.part : p.k; }
-
+  function pageKey(p) {
+    if (!p) return '';
+    if (p.k === 'check') return 'c' + p.ci + ':' + p.cl.name + ':' + p.part;
+    if (p.k === 'details') return 'd' + p.part;
+    return p.k;
+  }
   function renderList() {
     var n = S.events.length, start = Math.floor(S.ev / ROWS) * ROWS, html = '';
     for (var i = start; i < Math.min(n, start + ROWS); i++) {
@@ -263,7 +298,6 @@ var SERVER = '';
     document.querySelectorAll('.row .nm').forEach(function (el) { shrink(el, 54, 30); });
     $('#listDots').innerHTML = dots(Math.ceil(n / ROWS), Math.floor(S.ev / ROWS));
   }
-
   function renderDetail(pendingId) {
     var ev = S.events[S.ev], pg = S.pages[S.pg] || { k: 'empty' };
     $('#dHead').className = (ev && ev.theme) || '';
@@ -280,9 +314,7 @@ var SERVER = '';
     shrink($('#dName'), 64, 36);
     var b = '';
     if (pg.k === 'details') {
-      b = '<div class="sec">Event Details</div>' +
-          (ev.manager ? '<div class="em">Event Manager: ' + esc(ev.manager) + '</div>' : '') +
-          (ev.desc ? '<div class="desc">' + esc(ev.desc) + '</div>' : '');
+      b = detailsHtml(ev, pg.part || 1, pg.parts || 1, pg.text != null ? pg.text : ev.desc);
     } else if (pg.k === 'check') {
       b = secHtml(pg.cl, pg.part, pg.parts, pendingId);
       pg.items.forEach(function (it) { b += itemHtml(it, it.id === pendingId); });
@@ -292,9 +324,7 @@ var SERVER = '';
     $('#dBody').innerHTML = b;
     $('#detDots').innerHTML = dots(S.pages.length, S.pg);
   }
-
   function render(pendingId) { renderList(); renderDetail(pendingId); debug(); if (!S.anim) save(); }
-
   // ---- task-completed moment: drop-down, flip to the item's page, check it off ----
   function findItem(itemId) {
     for (var e = 0; e < S.events.length; e++)
@@ -341,7 +371,6 @@ var SERVER = '';
       playNext();
     }, ANIM_MS);
   }
-
   // ---- apply fresh data without disturbing the rotation ----
   function apply(res) {
     S.loads++;
@@ -384,7 +413,6 @@ var SERVER = '';
     render();
     playNext();
   }
-
   function load() {
     fetch(server + '/api/work/events', { cache: 'no-store' })
       .then(function (r) { return r.json(); })
@@ -394,7 +422,6 @@ var SERVER = '';
       })
       .catch(function () { S.lastLoad = 'unreachable'; if (!S.events.length) { S.err = 'Can’t reach ' + server; render(); } else debug(); });
   }
-
   // The rotation runs on its own clock; data refreshes never move it.
   function advance() {
     if (S.anim || !S.events.length || Date.now() - S.lastFlip < PAGE_MS) { debug(); return; }
@@ -407,12 +434,11 @@ var SERVER = '';
     }
     render();
   }
-
   function fitTabs() { shrink($('#tabL'), 64, 36); shrink($('#tabR'), 64, 36); }
   fitTabs();
   if (restore()) render();                            // show the last known screen immediately after a reload
   if (document.fonts && document.fonts.load) {
-    Promise.all([document.fonts.load("700 64px Tomorrow"), document.fonts.load("600 54px Tomorrow"), document.fonts.load("400 42px Tomorrow")])
+    Promise.all([document.fonts.load("700 64px Tomorrow"), document.fonts.load("600 54px Tomorrow"), document.fonts.load("400 37px Tomorrow")])
       .then(function () {
         fitTabs();
         var key = pageKey(S.pages[S.pg]);

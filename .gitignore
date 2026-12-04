@@ -1,3 +1,4 @@
 loadin.db
 *.db
 __pycache__/
+*.backup

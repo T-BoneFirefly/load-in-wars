@@ -9,8 +9,11 @@
    - Shows Today's Events most of the time (it never unloads, so the screen never goes blank).
    - Cuts to the game when someone makes a move, once the replay has actually started, then back.
    - Every few minutes, plays Plays of the Week (skipped if there are no plays yet).
+   - Every few minutes, shows the Crew Credits leaderboards: All-Time, then this week (skipped if nobody has credits yet).
   Optional URL params:
     pow=15      minutes between Plays of the Week (0 = off)
+    lb=10       minutes between Crew Credits leaderboards (0 = off)
+    board=15    seconds each leaderboard stays up (passed to leaders.html)
     hold=4      seconds to stay on the game after a replay ends
     page=10     seconds per Today's Events page (passed to events.html)
     debug=1     show what the rotation is doing in the corner
@@ -20,7 +23,7 @@
   html, body { margin:0; height:100%; background:#000; overflow:hidden; }
   iframe { position:absolute; inset:0; width:100%; height:100%; border:0; transition:opacity .6s ease; background:transparent; }
   iframe.off { opacity:0; pointer-events:none; }
-  #ev { z-index:1; } #obs { z-index:2; } #pow { z-index:3; }
+  #ev { z-index:1; } #obs { z-index:2; } #pow { z-index:3; } #lb { z-index:3; }
   #dbg { position:absolute; z-index:9; left:8px; bottom:6px; font:18px monospace; color:#9fe; background:rgba(0,0,0,.65); padding:3px 8px; display:none; white-space:pre; }
 </style>
 </head>
@@ -28,6 +31,7 @@
 <iframe id="ev"></iframe>
 <iframe id="obs" class="off"></iframe>
 <iframe id="pow" class="off"></iframe>
+<iframe id="lb" class="off"></iframe>
 <div id="dbg"></div>
 <script>
 // ===== CONFIG: set this when uploading the file to FanConnect (leave '' when served from the Pi) =====
@@ -38,30 +42,29 @@ var SERVER = '';
   var qs = new URLSearchParams(location.search);
   var server = (qs.get('server') || SERVER || (location.protocol.indexOf('http') === 0 ? location.origin : '')).replace(/\/+$/, '');
   var POW_MS = Math.max(0, +(qs.get('pow') || 15)) * 60000;
+  var LB_MS = Math.max(0, +(qs.get('lb') || 10)) * 60000;
   var HOLD_MS = Math.max(1, +(qs.get('hold') || 4)) * 1000;
   var DEBUG = qs.get('debug') === '1';
   var WAIT_MS = 20000;         // after a move, how long to wait for the replay to start before giving up
   var POW_MAX_MS = 5 * 60000;  // safety limit for Plays of the Week
+  var LB_MAX_MS = 3 * 60000;   // safety limit for the leaderboards
   var $ = function (s) { return document.getElementById(s); };
   var sq = qs.get('server') ? '&server=' + encodeURIComponent(server) : '';
-
   $('ev').src = server + '/events.html?x=1' + (qs.get('page') ? '&page=' + encodeURIComponent(qs.get('page')) : '') +
                 (DEBUG ? '&debug=1' : '') + sq;
   $('obs').src = server + '/observer.html?replay=0&poll=3' + sq;   // no idle instant replays in the rotation
-
-  var mode = 'events', game = null, powTimer = null, counts = null, log = [];
+  var mode = 'events', game = null, powTimer = null, lbTimer = null, loading = null, counts = null, log = [];
   function note(s) {
     log.unshift(new Date().toLocaleTimeString() + '  ' + s); log = log.slice(0, 4);
     if (DEBUG) { $('dbg').style.display = 'block'; $('dbg').textContent = 'mode: ' + mode + '\n' + log.join('\n'); }
   }
-
   function setMode(m, why) {
     var prev = mode; mode = m;
     if (m !== prev) note(prev + ' -> ' + m + (why ? ' (' + why + ')' : ''));
     $('obs').classList.toggle('off', m !== 'game');
     $('pow').classList.toggle('off', m !== 'pow');
+    $('lb').classList.toggle('off', m !== 'lb');
   }
-
   // ---- game: when a move is detected, wait (hidden) until the replay is really playing, then cut in ----
   function replaying() {
     // true/false while the observer's "NEW PLAY" banner is up; null if it can't be read (different server)
@@ -73,6 +76,7 @@ var SERVER = '';
   function onMove(why) {
     note('move detected: ' + why);
     if (mode === 'pow') stopPow('move');
+    if (mode === 'lb') stopLb('move');
     if (!game) game = { since: Date.now(), shown: false, quiet: 0 };
   }
   setInterval(function () {
@@ -88,7 +92,6 @@ var SERVER = '';
     var limit = r === null ? 15000 : HOLD_MS;
     if (now - game.quiet >= limit) { game = null; setMode('events', 'replay finished'); }
   }, 300);
-
   // A move = a turn count going up in a match we have already seen. Each match is tracked separately,
   // so having two active matches never looks like a move.
   function checkMoves() {
@@ -107,10 +110,10 @@ var SERVER = '';
   }
   checkMoves();
   setInterval(checkMoves, 3000);
-
   // ---- Plays of the Week: load in the background, show only once it's ready ----
   function startPow() {
-    if (mode !== 'events' || game) return;
+    if (mode !== 'events' || game || loading) return;
+    loading = 'pow';
     note('loading Plays of the Week');
     $('pow').src = server + '/pow.html?embed=1' + sq + '&v=' + Date.now();
     clearTimeout(powTimer);
@@ -119,17 +122,40 @@ var SERVER = '';
   function stopPow(why) {
     clearTimeout(powTimer);
     $('pow').src = 'about:blank';
+    if (loading === 'pow') loading = null;
     if (mode === 'pow') setMode('events', why);
+  }
+  // ---- Crew Credits leaderboards: same pattern as Plays of the Week ----
+  function startLb() {
+    if (mode !== 'events' || game || loading) return;
+    loading = 'lb';
+    note('loading leaderboards');
+    $('lb').src = server + '/leaders.html?embed=1' + (qs.get('board') ? '&board=' + encodeURIComponent(qs.get('board')) : '') +
+                  sq + '&v=' + Date.now();
+    clearTimeout(lbTimer);
+    lbTimer = setTimeout(function () { stopLb('time limit'); }, LB_MAX_MS);
+  }
+  function stopLb(why) {
+    clearTimeout(lbTimer);
+    $('lb').src = 'about:blank';
+    if (loading === 'lb') loading = null;
+    if (mode === 'lb') setMode('events', why);
   }
   window.addEventListener('message', function (e) {
     var d = e.data;
-    if (!d || d.loadin !== 'pow') return;
-    if (d.state === 'ready') { if (mode === 'events' && !game) setMode('pow', 'plays ready'); else stopPow('busy'); }
-    else if (d.state === 'done') stopPow('plays finished');
-    else if (d.state === 'none') stopPow('no plays this week');
+    if (!d) return;
+    if (d.loadin === 'pow') {
+      if (d.state === 'ready') { if (mode === 'events' && !game) setMode('pow', 'plays ready'); else stopPow('busy'); }
+      else if (d.state === 'done') stopPow('plays finished');
+      else if (d.state === 'none') stopPow('no plays this week');
+    } else if (d.loadin === 'lb') {
+      if (d.state === 'ready') { if (mode === 'events' && !game) setMode('lb', 'leaderboards ready'); else stopLb('busy'); }
+      else if (d.state === 'done') stopLb('leaderboards finished');
+      else if (d.state === 'none') stopLb('no crew credits yet');
+    }
   });
   if (POW_MS > 0) setInterval(startPow, POW_MS);
-
+  if (LB_MS > 0) setInterval(startLb, LB_MS);
   note('started');
   setTimeout(function () { location.reload(); }, 12 * 3600 * 1000);
 })();
