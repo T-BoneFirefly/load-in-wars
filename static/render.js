@@ -39,6 +39,9 @@
     ctx.restore();
     return true;
   }
+  // Built-in eyes / accessories drawn in code; any other id is looked up as a PNG.
+  const CODE_EYES = { eyes_sunglasses: 1, eyes_crossed: 1, eyes_sleepy: 1, eyes_angry: 1, eyes_safety: 1 };
+  const CODE_ACC = { acc_facepaint: 1, acc_foamfinger: 1, acc_vip: 1, acc_tour: 1 };
 
   function drawHat(ctx, w, id) {
     const f = w.face || 1;
@@ -71,6 +74,7 @@
 
   function drawEyes(ctx, w, id) {
     const f = w.face || 1, ex = w.x + f * 3, ey = w.y + 1;
+    if (id && !CODE_EYES[id] && drawImageCosmetic(ctx, w, id)) return;
     if (id === 'eyes_sunglasses') {
       ctx.fillStyle = '#0b0b10'; ctx.fillRect(ex - 3, ey - 1.6, 6, 3.2);
       ctx.fillRect(w.x - f * 1, ey - 0.8, f * 2, 1);
@@ -104,6 +108,7 @@
 
   function drawAccessory(ctx, w, id) {
     const f = w.face || 1;
+    if (id && !CODE_ACC[id]) { drawImageCosmetic(ctx, w, id); return; }
     if (id === 'acc_facepaint') {                        // blue/white stripes on the cheek
       ctx.fillStyle = '#1e4fd8'; ctx.fillRect(w.x + f * 1 - 1, w.y + 3.2, 2, 2.6);
       ctx.fillStyle = '#ffffff'; ctx.fillRect(w.x + f * 3 - 1, w.y + 3.2, 2, 2.6);

@@ -44,6 +44,17 @@
   .item.eq { border-color:var(--good); box-shadow:0 0 0 1px var(--good) inset; }
   .item canvas { width:100%; aspect-ratio:2 / 1; border-radius:6px; display:block; background:#14162a; }
   .item .name { font-weight:700; }
+  .slotHead { display:flex; align-items:baseline; gap:10px; margin:22px 0 10px; padding:8px 12px; border-left:4px solid var(--accent);
+              background:#12142a; border-radius:0 8px 8px 0; }
+  .slotHead b { font-size:15px; text-transform:uppercase; letter-spacing:1px; }
+  .slotHead span { color:var(--dim); font-size:12px; }
+  .season { border:1px solid #4aa8ff; border-radius:10px; padding:4px 14px 14px; margin-bottom:6px;
+            background:linear-gradient(180deg, rgba(74,168,255,.10), rgba(74,168,255,0) 60%); }
+  .season > h3 { color:#9fd3ff; font-size:15px; margin:12px 0 0; }
+  .season .slotHead { border-left-color:#4aa8ff; }
+  .slots { display:flex; gap:6px; flex-wrap:wrap; margin-top:6px; }
+  .pill.slot { background:#12142a; border:1px solid #3b3f66; }
+  .pill.lim { background:#1f4f9a; }
   .item .meta { display:flex; gap:6px; flex-wrap:wrap; font-size:11px; }
   .pill { padding:1px 8px; border-radius:20px; background:#2a2d4a; text-transform:uppercase; letter-spacing:.5px; }
   .r-Common { background:#3a3d55; } .r-Uncommon { background:#1f6f43; } .r-Rare { background:#1f4f9a; }
@@ -127,11 +138,13 @@ function itemHtml(it, mode) {
                 : `<button class="primary" data-equip="${it.id}">Equip</button>`;
   }
   const price = mode === 'store' ? `<span class="pill">${it.cost} ${CUR[it.currency]}</span>` : `<span class="pill">${CUR[it.currency]}</span>`;
+  const slot = `<span class="pill slot">${CAT[it.category] || it.category}</span>`;
+  const lim = it.season ? `<span class="pill lim">❄ ${esc(it.season.name)}</span>` : '';
   const note = it.category === 'emote' ? '<div class="note">Plays when you knock someone out or your team wins.</div>' : '';
   return `<div class="item ${it.owned || mode === 'inv' ? 'owned' : ''} ${eq ? 'eq' : ''}">
     <canvas data-pv="${it.id}" width="${PV_W}" height="${PV_H}" title="Preview"></canvas>
     <div class="name">${esc(it.name)}</div>
-    <div class="meta"><span class="pill r-${it.rarity}">${it.rarity}</span>${price}${eq ? '<span class="pill" style="background:var(--good);color:#111">Equipped</span>' : ''}</div>
+    <div class="meta">${slot}<span class="pill r-${it.rarity}">${it.rarity}</span>${price}${lim}${eq ? '<span class="pill" style="background:var(--good);color:#111">Equipped</span>' : ''}</div>
     ${note}
     <div class="row">${action}</div>
   </div>`;
@@ -328,18 +341,29 @@ function render() {
   if (tab === 'admin' && !locker.is_admin) tab = 'store';
   let body = '';
   if (tab === 'store') {
-    body = '<p class="dim" style="margin-top:0">Previews show each item on its own, on a plain worm. My Worm (top right) shows your current look.</p>';
-    for (const cur of Object.keys(CUR)) {
-      const items = store.items.filter(i => i.currency === cur);
-      if (!items.length) continue;
-      body += `<h3>${CUR[cur]} Store</h3><div class="grid">${items.map(i => itemHtml(i, 'store')).join('')}</div>`;
-    }
+    body = `<p style="margin-top:0">Items are sorted by slot. <b>You can wear one item from each slot at the same time</b>, so a hat,
+      eyes, an accessory, a title, a trail, and a celebration all work together. Equipping a second item in the same slot replaces the first.</p>
+      <div class="slots">${Object.keys(CAT).map(c => `<span class="pill slot">${CAT[c]}</span>`).join('')}</div>
+      <p class="dim">Previews show each item on its own, on a plain worm. My Worm (top right) shows your current look.</p>`;
+    const order = (a, b) => Object.keys(CUR).indexOf(a.currency) - Object.keys(CUR).indexOf(b.currency) || a.cost - b.cost || a.name.localeCompare(b.name);
+    const bySlot = list => Object.keys(CAT).map(cat => {
+      const items = list.filter(i => i.category === cat).sort(order);
+      return items.length ? `<div class="slotHead"><b>${CAT[cat]}</b><span>1 slot · ${items.length} item${items.length === 1 ? '' : 's'}</span></div>
+        <div class="grid">${items.map(i => itemHtml(i, 'store')).join('')}</div>` : '';
+    }).join('');
+    const seasons = [];
+    store.items.forEach(i => { if (i.season && !seasons.some(x => x.id === i.season.id)) seasons.push(i.season); });
+    seasons.forEach(sea => {
+      body += `<div class="season"><h3>❄ ${esc(sea.name)} · ${sea.active ? 'Limited time' : 'No longer sold'}</h3>
+        ${bySlot(store.items.filter(i => i.season && i.season.id === sea.id))}</div>`;
+    });
+    body += bySlot(store.items.filter(i => !i.season));
   } else if (tab === 'inv') {
     if (!locker.inventory.length) body = '<p class="dim">You don’t own any cosmetics yet. Earn tokens by completing checklist items, then visit the Store.</p>';
     for (const cat of Object.keys(CAT)) {
       const items = locker.inventory.filter(i => i.category === cat);
       if (!items.length) continue;
-      body += `<h3>${CAT[cat]}</h3><div class="grid">${items.map(i => itemHtml(i, 'inv')).join('')}</div>`;
+      body += `<div class="slotHead"><b>${CAT[cat]}</b><span>1 slot · equip one at a time</span></div><div class="grid">${items.map(i => itemHtml(i, 'inv')).join('')}</div>`;
     }
   } else if (tab === 'admin') {
     body = adminHtml();
