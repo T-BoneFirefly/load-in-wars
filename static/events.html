@@ -13,6 +13,8 @@
     debug=1    show rotation/refresh status in the corner
   Colors: hockey = blue, Sparkman = green, concert = yellow, everything else = purple.
   Long descriptions continue on extra "Event Details (2/3)" pages instead of being cut off.
+  Inside tv.html: reports each complete pass through today's events, and starts over from the
+  first event when tv.html asks it to.
 -->
 <style>
   html, body { margin:0; height:100%; background:#000; overflow:hidden; }
@@ -130,10 +132,11 @@ var SERVER = '';
   'use strict';
   var qs = new URLSearchParams(location.search);
   var server = (qs.get('server') || SERVER || (location.protocol.indexOf('http') === 0 ? location.origin : '')).replace(/\/+$/, '');
-  var PAGE_MS = Math.max(4, +(qs.get('page') || 10)) * 1000;
+  var PAGE_MS = Math.max(1, +(qs.get('page') || 10)) * 1000;
   var DEBUG = qs.get('debug') === '1';
   var ROWS = 6;                  // events per list page
   var ANIM_MS = 10000;           // how long a task-completed moment holds the screen
+  var IDLE_PASS_MS = 60000;      // with no events today, one "pass" = this long
   var SAVE_KEY = 'loadin_events_state_v1';
   var $ = function (s) { return document.querySelector(s); };
   // Tomorrow font: use it if the display already has it installed, otherwise load the copy on the Pi.
@@ -147,7 +150,8 @@ var SERVER = '';
     var st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
   })();
   var S = { events: [], ev: 0, pages: [], pg: 0, err: '', anim: null, queue: [], known: null,
-            lastFlip: Date.now(), loads: 0, kept: 0, lastLoad: '', resumed: false, started: Date.now() };
+            lastFlip: Date.now(), loads: 0, kept: 0, lastLoad: '', resumed: false, started: Date.now(),
+            passes: 0, restartAfterAnim: false };
   function fit() {
     var s = Math.min(window.innerWidth / 1920, window.innerHeight / 1080), tv = $('#tv');
     tv.style.transform = 'scale(' + s + ')';
@@ -171,8 +175,13 @@ var SERVER = '';
     if (!DEBUG) return;
     var el = $('#dbg'); el.style.display = 'block';
     el.textContent = 'event ' + (S.ev + 1) + '/' + S.events.length + ' · page ' + (S.pg + 1) + '/' + S.pages.length +
-                     ' · loads ' + S.loads + ' · kept-old ' + S.kept + ' · ' + S.lastLoad +
+                     ' · passes ' + S.passes + ' · loads ' + S.loads + ' · kept-old ' + S.kept + ' · ' + S.lastLoad +
                      (S.resumed ? ' · resumed' : '') + ' · up ' + Math.round((Date.now() - S.started) / 1000) + 's';
+  }
+  // ---- tell tv.html when a complete pass through today's events has finished ----
+  function passDone() {
+    S.passes++;
+    if (window.parent !== window) window.parent.postMessage({ loadin: 'events', state: 'pass' }, '*');
   }
   // ---- remember position + data so a page reload continues instead of starting over ----
   function save() {
@@ -325,6 +334,17 @@ var SERVER = '';
     $('#detDots').innerHTML = dots(S.pages.length, S.pg);
   }
   function render(pendingId) { renderList(); renderDetail(pendingId); debug(); if (!S.anim) save(); }
+  // ---- start over from the first event (tv.html asks for this after its break slides) ----
+  function restartRotation() {
+    if (S.anim) { S.restartAfterAnim = true; return; }
+    S.ev = 0; S.pg = 0;
+    S.pages = buildPages(S.events[0]);
+    S.lastFlip = Date.now();
+    render();
+  }
+  window.addEventListener('message', function (e) {
+    if (e.data && e.data.loadin === 'restart') restartRotation();
+  });
   // ---- task-completed moment: drop-down, flip to the item's page, check it off ----
   function findItem(itemId) {
     for (var e = 0; e < S.events.length; e++)
@@ -360,7 +380,8 @@ var SERVER = '';
       var ret = S.anim.ret;
       S.anim = null; S.lastFlip = Date.now();
       if (S.pendingRes) { var r = S.pendingRes; S.pendingRes = null; apply(r); }
-      // resume the normal rotation where it left off
+      if (S.restartAfterAnim) { S.restartAfterAnim = false; restartRotation(); playNext(); return; }
+      // resume the normal rotation where it left off (the check-off moment doesn't count toward the pass)
       var idx = S.events.findIndex(function (e) { return e.id === ret.ev; });
       if (idx >= 0) {
         S.ev = idx; S.pages = buildPages(S.events[S.ev]);
@@ -424,12 +445,19 @@ var SERVER = '';
   }
   // The rotation runs on its own clock; data refreshes never move it.
   function advance() {
-    if (S.anim || !S.events.length || Date.now() - S.lastFlip < PAGE_MS) { debug(); return; }
+    if (S.anim) { debug(); return; }
+    if (!S.events.length) {                             // nothing today: still give tv.html a "pass" every minute
+      if (Date.now() - S.lastFlip >= IDLE_PASS_MS) { S.lastFlip = Date.now(); passDone(); }
+      debug(); return;
+    }
+    if (Date.now() - S.lastFlip < PAGE_MS) { debug(); return; }
     S.lastFlip = Date.now();
     S.pg++;
     if (S.pg >= S.pages.length) {
       S.pg = 0;
-      S.ev = (S.ev + 1) % S.events.length;
+      var next = (S.ev + 1) % S.events.length;
+      if (next === 0) passDone();                       // just finished the last page of the last event
+      S.ev = next;
       S.pages = buildPages(S.events[S.ev]);
     }
     render();
@@ -452,7 +480,7 @@ var SERVER = '';
   if (!server) { $('#dName').textContent = 'Set the server address'; return; }
   load();
   setInterval(load, 15000);
-  setInterval(advance, 500);
+  setInterval(advance, 250);
   setTimeout(function () { location.reload(); }, 6 * 3600 * 1000);
 })();
 </script>

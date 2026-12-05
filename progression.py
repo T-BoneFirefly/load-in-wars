@@ -356,6 +356,9 @@ def handle(handler, method, parts, c):
     if method == "GET" and p0 == "leaderboard":
         import leaderboard
         return leaderboard.summary(c)
+    if method == "GET" and p0 == "lookahead":
+        import lookahead
+        return lookahead.summary()
 
     # Trello linking, crew progress, watcher status
     import trello_watcher

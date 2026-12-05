@@ -197,13 +197,11 @@ var SERVER = '';
     }
     function repaint() { drawn.forEach(function (d) { paint(d.cv, d.pid); }); }
     function titleOf(pid) { return (looks[String(pid)] || {}).title_text || ''; }
-    // ---------- crew goal math (progress from the last unlock to the next one) ----------
+    // ---------- crew goal: shared total measured against the next unlock's threshold (e.g. 90 / 100) ----------
     function goal() {
-      var g = (data && data.crew) || {}, n = g.next;
-      if (!n) return { pct: 100, total: g.credits || 0, done: true };
-      var span = Math.max(1, n.needed - (n.from || 0));
-      var into = Math.max(0, (g.credits || 0) - (n.from || 0));
-      return { pct: Math.min(100, into / span * 100), total: g.credits || 0, into: into, span: span, name: n.name, toGo: n.to_go };
+      var g = (data && data.crew) || {}, n = g.next, total = g.credits || 0;
+      if (!n) return { pct: 100, total: total, done: true };
+      return { pct: Math.min(100, total / Math.max(1, n.needed) * 100), total: total, needed: n.needed, name: n.name, toGo: n.to_go };
     }
     function hasGoal() { return !!(data && data.crew && (data.crew.maps || []).length); }
     function setTab(cls, t, s) { $('tab').className = cls; $('tabT').textContent = t; $('tabS').textContent = s; }
@@ -242,7 +240,7 @@ var SERVER = '';
         $('strip').style.display = 'flex';
         $('stripFill').style.width = g.pct + '%';
         $('stripTxt').innerHTML = g.done ? num(g.total) + ' · <em>All arenas unlocked</em>'
-                                         : num(g.total) + ' · ' + num(g.toGo) + ' to <em>' + esc(g.name) + '</em>';
+                                         : num(g.total) + ' / ' + num(g.needed) + ' → <em>' + esc(g.name) + '</em>';
         $('foot').style.display = 'none';
       } else { $('strip').style.display = 'none'; $('foot').style.display = 'block'; }
       show('board');
@@ -261,7 +259,7 @@ var SERVER = '';
         $('gBarTxt').textContent = num(g.total) + ' Crew Credits';
       } else {
         $('gNext').innerHTML = 'Next unlock: <b>' + esc(g.name) + '</b> · ' + num(g.toGo) + ' credit' + (g.toGo === 1 ? '' : 's') + ' to go';
-        $('gBarTxt').textContent = num(g.into) + ' / ' + num(g.span) + ' toward ' + g.name;
+        $('gBarTxt').textContent = num(g.total) + ' / ' + num(g.needed) + ' → ' + g.name;
       }
       var fill = $('gFill'); fill.style.transition = 'none'; fill.style.width = '0';
       void fill.offsetWidth; fill.style.transition = ''; fill.style.width = g.pct + '%';
@@ -278,7 +276,7 @@ var SERVER = '';
       // the connecting line runs dot-center to dot-center; the gold part reaches the last unlocked arena
       var n = maps.length, line = $('gLine');
       if (n > 1) {
-        var stopW = 300;          // #gRoad is 1600px wide
+        var stopW = 300;
         line.style.display = 'block'; line.style.left = (stopW / 2) + 'px'; line.style.right = (stopW / 2) + 'px';
         var last = -1; maps.forEach(function (m, i) { if (m.unlocked) last = i; });
         $('gLineFill').style.width = (last <= 0 ? 0 : last / (n - 1) * 100) + '%';

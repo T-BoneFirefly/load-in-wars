@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1920, height=1080">
+<title>Load-In Wars · Look Ahead</title>
+<!--
+  Look Ahead: a 14-day calendar (tomorrow through two weeks out) from the Events Calendar board,
+  with each event's checklist progress.
+   1) Point a display at the Pi directly:   http://<pi-ip>:8090/lookahead.html   (refreshes every 5 minutes)
+   2) tv.html loads it with ?embed=1: shows it for `dur` seconds, then tells tv.html it's done.
+  Optional URL params:
+    dur=45      seconds on screen when embedded
+    server=...  only needed if this file is hosted somewhere other than the Pi
+  Busy days: events with a checklist are shown first; events without one are the first to move into "+N more".
+  Whatever is shown stays in start-time order.
+-->
+<style>
+  html, body { margin:0; height:100%; background:#000; overflow:hidden; }
+  body { font-family: "Tomorrow", "Segoe UI", system-ui, Arial, sans-serif; color:#fff; }
+  :root {
+    --grain: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='240' height='240'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.95' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 .10 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+    --sheen: linear-gradient(180deg, rgba(255,255,255,.10) 0%, rgba(255,255,255,0) 45%, rgba(0,0,0,.14) 100%);
+  }
+  #tv { position:absolute; left:0; top:0; width:1920px; height:1080px; transform-origin:0 0; overflow:hidden;
+        background-color:#17191d;
+        background-image:
+          url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='300' height='300'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 .22 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>"),
+          radial-gradient(ellipse at 30% 20%, #23262c 0%, #121316 75%); }
+  #tab { position:absolute; top:0; left:50%; transform:translateX(-50%); height:96px; min-width:900px; z-index:2;
+         border-radius:0 0 48px 48px; padding:0 60px; box-sizing:border-box;
+         background: var(--grain), var(--sheen), #3fb3f6; color:#0d0f14;
+         box-shadow: inset 0 -3px 0 rgba(0,0,0,.18), 0 6px 18px rgba(0,0,0,.35);
+         display:flex; flex-direction:column; align-items:center; justify-content:center; white-space:nowrap; }
+  #tab .t { font-size:60px; font-weight:700; text-transform:uppercase; letter-spacing:1px; line-height:1; }
+  #tab .s { font-size:22px; font-weight:600; letter-spacing:4px; text-transform:uppercase; opacity:.7; margin-top:4px; }
+  #grid { position:absolute; top:120px; left:36px; right:36px; bottom:36px; display:grid;
+          grid-template-columns:repeat(7, minmax(0, 1fr)); grid-template-rows:repeat(2, minmax(0, 1fr)); gap:14px; }
+  .day { background:rgba(255,255,255,.04); border-radius:20px; padding:10px; box-sizing:border-box;
+         box-shadow: inset 0 0 0 2px #2a2e36; overflow:hidden; display:flex; flex-direction:column; min-height:0; }
+  .day.wkend { background:rgba(255,255,255,.075); }
+  .day.empty { opacity:.55; }
+  .dh { flex:none; font-size:26px; color:#ffd76a; font-weight:600; padding:0 4px 8px; letter-spacing:1px; white-space:nowrap; }
+  .dh b { font-weight:800; text-transform:uppercase; }
+  .list { flex:1; min-height:0; overflow:hidden; }
+  .ev { --base:#2c1466; --edge:#7b3fe4; border-radius:14px; padding:8px 12px 10px; margin-bottom:8px;
+        background: var(--grain), var(--sheen), var(--base); box-shadow: inset 6px 0 0 var(--edge); }
+  .ev.hockey   { --base:#0b2c7d; --edge:#0c6de9; }
+  .ev.sparkman { --base:#0e4421; --edge:#1fb04c; }
+  .ev.concert  { --base:#4a3a00; --edge:#f5c400; }
+  .nm { font-size:24px; font-weight:700; line-height:1.15; padding-left:6px; overflow-wrap:anywhere;
+        display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+  .tm { font-size:19px; color:#c9cfdb; padding-left:6px; }
+  .ck { display:flex; align-items:center; gap:10px; margin-top:6px; padding-left:6px; font-size:20px; font-weight:700; color:#9aa3b5; }
+  .ck .mb { flex:1; height:8px; border-radius:4px; background:rgba(0,0,0,.45); overflow:hidden; }
+  .ck .mb i { display:block; height:100%; background:#5fd0ff; }
+  .ck.some { color:#fff; }
+  .ck.full { color:#7dff9a; } .ck.full .mb i { background:#2ecc71; }
+  .ck.none { font-weight:500; font-style:italic; font-size:18px; }
+  .more { font-size:20px; font-weight:700; color:#c9cfdb; padding:2px 6px; }
+  .nothing { font-size:20px; color:#6d7489; font-style:italic; padding:4px; }
+  /* busy days: slightly smaller cards before anything moves into "+N more" */
+  .day.compact .ev { padding:6px 10px 7px; margin-bottom:6px; }
+  .day.compact .nm { font-size:20px; }
+  .day.compact .tm { font-size:16px; }
+  .day.compact .ck { font-size:17px; margin-top:4px; }
+  .day.compact .ck.none { font-size:15px; }
+  #msg { position:absolute; left:0; right:0; top:480px; text-align:center; font-size:48px; color:#9aa3b5; display:none; }
+</style>
+</head>
+<body>
+<div id="tv">
+  <div id="tab"><div class="t">Look Ahead</div><div class="s" id="tabS">Next 14 days</div></div>
+  <div id="grid"></div>
+  <div id="msg"></div>
+</div>
+<script>
+// ===== CONFIG: set this when uploading the file to FanConnect (leave '' when served from the Pi) =====
+var SERVER = '';
+// =====================================================================================================
+(function () {
+  'use strict';
+  var qs = new URLSearchParams(location.search);
+  var server = (qs.get('server') || SERVER || (location.protocol.indexOf('http') === 0 ? location.origin : '')).replace(/\/+$/, '');
+  var EMBED = qs.get('embed') === '1';
+  var DUR_MS = Math.max(5, +(qs.get('dur') || 45)) * 1000;
+  var $ = function (s) { return document.getElementById(s); };
+  function tell(state) { if (EMBED && window.parent !== window) window.parent.postMessage({ loadin: 'look', state: state }, '*'); }
+  function fit() {
+    var s = Math.min(window.innerWidth / 1920, window.innerHeight / 1080), tv = $('tv');
+    tv.style.transform = 'scale(' + s + ')';
+    tv.style.left = ((window.innerWidth - 1920 * s) / 2) + 'px';
+    tv.style.top = ((window.innerHeight - 1080 * s) / 2) + 'px';
+  }
+  window.addEventListener('resize', fit); fit();
+  if (!server) { $('msg').style.display = 'block'; $('msg').textContent = 'Set the server address'; tell('none'); return; }
+  (function () {
+    var w = { Regular: 400, Medium: 500, SemiBold: 600, Bold: 700, ExtraBold: 800 }, css = '';
+    Object.keys(w).forEach(function (n) {
+      css += "@font-face{font-family:'Tomorrow';font-weight:" + w[n] + ";font-style:normal;font-display:block;" +
+             "src:local('Tomorrow " + n + "'),local('Tomorrow-" + n + "')," +
+             "url('" + server + "/fonts/Tomorrow-" + n + ".ttf') format('truetype');}";
+    });
+    var st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
+  })();
+  var DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  var MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function parseDay(iso) { var p = iso.split('-'); return new Date(+p[0], +p[1] - 1, +p[2]); }
+  function isoDay(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+  function evHtml(e) {
+    var ck;
+    if (!e.total) ck = '<div class="ck none">No checklist</div>';
+    else {
+      var cls = e.done >= e.total ? ' full' : (e.done ? ' some' : '');
+      ck = '<div class="ck' + cls + '"><span>' + e.done + '/' + e.total + '</span><div class="mb"><i style="width:' +
+           Math.round(Math.min(1, e.done / e.total) * 100) + '%"></i></div></div>';
+    }
+    return '<div class="ev' + (e.theme ? ' ' + e.theme : '') + '"><div class="nm">' + esc(e.name) + '</div>' +
+           '<div class="tm">' + esc(e.time) + '</div>' + ck + '</div>';
+  }
+  // Fill one day box. Events with a checklist get first claim on the space, then events without one;
+  // whatever doesn't fit becomes "+N more". The events that are shown stay in start-time order.
+  function fillDay(box, list, evs) {
+    if (!evs.length) { box.classList.add('empty'); list.innerHTML = '<div class="nothing">No events</div>'; return; }
+    var prio = evs.filter(function (e) { return e.total > 0; }).concat(evs.filter(function (e) { return !(e.total > 0); }));
+    function tryShow(k, compact) {
+      box.classList.toggle('compact', compact);
+      var keep = prio.slice(0, k);
+      var shown = evs.filter(function (e) { return keep.indexOf(e) >= 0; });   // back to time order
+      var h = shown.map(evHtml).join('');
+      if (k < evs.length) h += '<div class="more">+' + (evs.length - k) + ' more</div>';
+      list.innerHTML = h;
+      return list.scrollHeight <= list.clientHeight + 1;
+    }
+    if (tryShow(evs.length, false) || tryShow(evs.length, true)) return;
+    for (var k = evs.length - 1; k >= 0; k--) if (tryShow(k, true)) return;
+  }
+  var data = null;
+  function render() {
+    var start = parseDay(data.start), days = data.days || 14, byDay = {};
+    (data.events || []).forEach(function (e) { (byDay[e.date] = byDay[e.date] || []).push(e); });
+    var end = new Date(start); end.setDate(end.getDate() + days - 1);
+    $('tabS').textContent = 'Next ' + days + ' days · ' + MON[start.getMonth()] + ' ' + start.getDate() + ' – ' + MON[end.getMonth()] + ' ' + end.getDate();
+    var grid = $('grid'); grid.innerHTML = '';
+    for (var i = 0; i < days; i++) {
+      var d = new Date(start); d.setDate(d.getDate() + i);
+      var box = document.createElement('div');
+      box.className = 'day' + (d.getDay() === 0 || d.getDay() === 6 ? ' wkend' : '');
+      box.innerHTML = '<div class="dh"><b>' + DOW[d.getDay()] + '</b> ' + MON[d.getMonth()] + ' ' + d.getDate() + '</div><div class="list"></div>';
+      grid.appendChild(box);
+      fillDay(box, box.querySelector('.list'), byDay[isoDay(d)] || []);
+    }
+    $('msg').style.display = 'none';
+  }
+  function fontsReady() {
+    if (!document.fonts || !document.fonts.load) return Promise.resolve();
+    return Promise.race([
+      Promise.all([document.fonts.load('700 24px Tomorrow'), document.fonts.load('800 26px Tomorrow'), document.fonts.load('400 19px Tomorrow')]).catch(function () {}),
+      new Promise(function (ok) { setTimeout(ok, 3000); })
+    ]);
+  }
+  function load() {
+    return fetch(server + '/api/lookahead', { cache: 'no-store' }).then(function (r) { return r.json(); });
+  }
+  function run() {
+    load().then(function (res) {
+      return fontsReady().then(function () { return res; });
+    }).then(function (res) {
+      if (!res || !res.ok) {
+        if (EMBED) { tell('none'); return; }
+        if (!data) { $('msg').style.display = 'block'; $('msg').textContent = (res && res.error) || 'Loading…'; }
+        setTimeout(run, 60000); return;
+      }
+      data = res;
+      if (EMBED && !(data.events || []).length) { tell('none'); return; }   // nothing scheduled: skip the slide
+      render();
+      if (EMBED) { tell('ready'); setTimeout(function () { tell('done'); }, DUR_MS); }
+      else setTimeout(run, 300000);
+    }).catch(function () {
+      if (EMBED) tell('none');
+      else { if (!data) { $('msg').style.display = 'block'; $('msg').textContent = 'Can’t reach ' + server; } setTimeout(run, 60000); }
+    });
+  }
+  run();
+  if (!EMBED) setTimeout(function () { location.reload(); }, 6 * 3600 * 1000);
+})();
+</script>
+</body>
+</html>

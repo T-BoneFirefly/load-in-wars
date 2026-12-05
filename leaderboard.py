@@ -49,7 +49,7 @@ def _ranked(totals, names):
 
 
 def _crew_goal(c, week_ts):
-    """Shared crew total, arena unlock track, and progress from the last unlock to the next one."""
+    """Shared crew total, arena unlock track, and the next arena to unlock."""
     try:
         import trello_watcher as TW
         arena_list = list(TW.MAPS)
@@ -62,14 +62,13 @@ def _crew_goal(c, week_ts):
         u = c.execute("SELECT unlocked, unlocked_at FROM map_unlocks WHERE map_name=?", (name,)).fetchone()
         maps.append({"name": name, "needed": need, "unlocked": bool(u and u[0]), "unlocked_at": (u[1] if u else None)})
     nxt = next((m for m in maps if not m["unlocked"]), None)
-    floor = max([m["needed"] for m in maps if m["unlocked"]] or [0])
     recent = [m for m in maps if m["unlocked"] and m["unlocked_at"] and now - m["unlocked_at"] < RECENT_UNLOCK]
     recent.sort(key=lambda m: m["unlocked_at"], reverse=True)
     week = c.execute("SELECT COALESCE(SUM(crew), 0) FROM checkitem_log WHERE created >= ?", (week_ts,)).fetchone()[0]
     return {"credits": total,
             "week": week,
             "maps": [{"name": m["name"], "needed": m["needed"], "unlocked": m["unlocked"]} for m in maps],
-            "next": ({"name": nxt["name"], "needed": nxt["needed"], "from": floor,
+            "next": ({"name": nxt["name"], "needed": nxt["needed"],
                       "to_go": max(0, nxt["needed"] - total)} if nxt else None),
             "recent_unlock": recent[0]["name"] if recent else None}
 

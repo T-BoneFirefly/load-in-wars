@@ -6,14 +6,16 @@
 <title>Load-In Wars · TV</title>
 <!--
   Load-In Wars TV rotation. Point the display at:   http://<pi-ip>:8090/tv.html
-   - Shows Today's Events most of the time (it never unloads, so the screen never goes blank).
+   - Today's Events is the main page. After it plays through every event and page 3 times, the break slides run:
+       All-Time Crew Credits (15s) -> Week of ... (15s) -> Crew Goal (15s) -> Look Ahead (45s) -> Plays of the Week
+     then it's back to Today's Events from the first event. Slides with nothing to show are skipped.
    - Cuts to the game when someone makes a move, once the replay has actually started, then back.
-   - Every few minutes, plays Plays of the Week (skipped if there are no plays yet).
-   - Every few minutes, shows the Crew Credits leaderboards: All-Time, then this week (skipped if nobody has credits yet).
+     A move during the break slides pauses them; they pick up where they left off after the replay.
   Optional URL params:
-    pow=15      minutes between Plays of the Week (0 = off)
-    lb=10       minutes between Crew Credits leaderboards (0 = off)
-    board=15    seconds each leaderboard stays up (passed to leaders.html)
+    passes=3    full passes through Today's Events between break slides
+    board=15    seconds for each Crew Credits slide
+    look=45     seconds for the Look Ahead
+    pow=0       leave Plays of the Week out of the break
     hold=4      seconds to stay on the game after a replay ends
     page=10     seconds per Today's Events page (passed to events.html)
     debug=1     show what the rotation is doing in the corner
@@ -23,15 +25,16 @@
   html, body { margin:0; height:100%; background:#000; overflow:hidden; }
   iframe { position:absolute; inset:0; width:100%; height:100%; border:0; transition:opacity .6s ease; background:transparent; }
   iframe.off { opacity:0; pointer-events:none; }
-  #ev { z-index:1; } #obs { z-index:2; } #pow { z-index:3; } #lb { z-index:3; }
+  #ev { z-index:1; } #obs { z-index:2; } #lb, #look, #pow { z-index:3; }
   #dbg { position:absolute; z-index:9; left:8px; bottom:6px; font:18px monospace; color:#9fe; background:rgba(0,0,0,.65); padding:3px 8px; display:none; white-space:pre; }
 </style>
 </head>
 <body>
 <iframe id="ev"></iframe>
 <iframe id="obs" class="off"></iframe>
-<iframe id="pow" class="off"></iframe>
 <iframe id="lb" class="off"></iframe>
+<iframe id="look" class="off"></iframe>
+<iframe id="pow" class="off"></iframe>
 <div id="dbg"></div>
 <script>
 // ===== CONFIG: set this when uploading the file to FanConnect (leave '' when served from the Pi) =====
@@ -41,31 +44,122 @@ var SERVER = '';
   'use strict';
   var qs = new URLSearchParams(location.search);
   var server = (qs.get('server') || SERVER || (location.protocol.indexOf('http') === 0 ? location.origin : '')).replace(/\/+$/, '');
-  var POW_MS = Math.max(0, +(qs.get('pow') || 15)) * 60000;
-  var LB_MS = Math.max(0, +(qs.get('lb') || 10)) * 60000;
+  var PASSES = Math.max(1, +(qs.get('passes') || 3));
+  var BOARD_S = Math.max(3, +(qs.get('board') || 15));
+  var LOOK_S = Math.max(3, +(qs.get('look') || 45));
+  var USE_POW = qs.get('pow') !== '0';
   var HOLD_MS = Math.max(1, +(qs.get('hold') || 4)) * 1000;
   var DEBUG = qs.get('debug') === '1';
   var WAIT_MS = 20000;         // after a move, how long to wait for the replay to start before giving up
-  var POW_MAX_MS = 5 * 60000;  // safety limit for Plays of the Week
-  var LB_MAX_MS = 3 * 60000;   // safety limit for the leaderboards
+  var READY_MS = 20000;        // a break slide that isn't ready by then is skipped
   var $ = function (s) { return document.getElementById(s); };
   var sq = qs.get('server') ? '&server=' + encodeURIComponent(server) : '';
+  // Break slides, in order. Each page tells us 'ready' (show it), 'done' (next), or 'none' (nothing to show, skip).
+  var SEGMENTS = [
+    { id: 'lb', url: '/leaders.html?embed=1&boards=all,week,goal&board=' + BOARD_S, max: (BOARD_S * 3 + 30) * 1000 },
+    { id: 'look', url: '/lookahead.html?embed=1&dur=' + LOOK_S, max: (LOOK_S + 30) * 1000 }
+  ];
+  if (USE_POW) SEGMENTS.push({ id: 'pow', url: '/pow.html?embed=1', max: 5 * 60000 });
   $('ev').src = server + '/events.html?x=1' + (qs.get('page') ? '&page=' + encodeURIComponent(qs.get('page')) : '') +
                 (DEBUG ? '&debug=1' : '') + sq;
   $('obs').src = server + '/observer.html?replay=0&poll=3' + sq;   // no idle instant replays in the rotation
-  var mode = 'events', game = null, powTimer = null, lbTimer = null, loading = null, counts = null, log = [];
+  var mode = 'events', game = null, counts = null, log = [];
+  var passes = 0, brk = null;   // brk = { queue: [segments still to show], cur: segment, shown: bool, timer, hold: finished segment still on screen }
+  var visible = null;           // id of the break slide on screen
   function note(s) {
-    log.unshift(new Date().toLocaleTimeString() + '  ' + s); log = log.slice(0, 4);
-    if (DEBUG) { $('dbg').style.display = 'block'; $('dbg').textContent = 'mode: ' + mode + '\n' + log.join('\n'); }
+    log.unshift(new Date().toLocaleTimeString() + '  ' + s); log = log.slice(0, 5);
+    if (DEBUG) {
+      $('dbg').style.display = 'block';
+      $('dbg').textContent = 'mode: ' + mode + ' · passes ' + passes + '/' + PASSES +
+                             (brk ? ' · break: ' + (brk.cur ? brk.cur.id : '-') + ' then ' + brk.queue.map(function (s) { return s.id; }).join(',') : '') +
+                             '\n' + log.join('\n');
+    }
   }
   function setMode(m, why) {
     var prev = mode; mode = m;
     if (m !== prev) note(prev + ' -> ' + m + (why ? ' (' + why + ')' : ''));
     $('obs').classList.toggle('off', m !== 'game');
-    $('pow').classList.toggle('off', m !== 'pow');
-    $('lb').classList.toggle('off', m !== 'lb');
+    SEGMENTS.forEach(function (s) { $(s.id).classList.toggle('off', !(m === 'break' && visible === s.id)); });
   }
-  // ---- game: when a move is detected, wait (hidden) until the replay is really playing, then cut in ----
+  // ---------------- break slides ----------------
+  function startBreak() {
+    passes = 0;
+    brk = { queue: SEGMENTS.slice(), cur: null, shown: false, timer: null };
+    note('break slides starting');
+    nextSegment();
+  }
+  function nextSegment() {
+    if (!brk) return;
+    if (game) return;                                   // the replay finishing will call this again
+    var seg = brk.queue.shift();
+    if (!seg) { endBreak(); return; }
+    brk.cur = seg; brk.shown = false;
+    note('loading ' + seg.id);
+    $(seg.id).src = server + seg.url + sq + '&v=' + Date.now();
+    clearTimeout(brk.timer);
+    brk.timer = setTimeout(function () { finishSegment(seg, brk && brk.shown ? 'time limit' : 'not ready'); }, READY_MS);
+  }
+  function blank(id, delay) { setTimeout(function () { if (visible !== id) $(id).src = 'about:blank'; }, delay || 0); }
+  function finishSegment(seg, why) {
+    if (!brk || brk.cur !== seg) return;
+    clearTimeout(brk.timer);
+    if (brk.shown) brk.hold = seg;                      // keep it on screen until the next slide is ready (no flash of Today's Events)
+    else $(seg.id).src = 'about:blank';
+    brk.cur = null; brk.shown = false;
+    note(seg.id + ' finished (' + why + ')');
+    nextSegment();
+  }
+  function dropHold() {
+    if (!brk || !brk.hold) return;
+    var id = brk.hold.id; brk.hold = null;
+    if (visible === id) visible = null;
+    blank(id, 700);                                     // after the fade
+  }
+  function endBreak() {
+    dropHold();
+    brk = null;
+    passes = 0;
+    visible = null;
+    setMode('events', 'break finished');
+    try { $('ev').contentWindow.postMessage({ loadin: 'restart' }, '*'); } catch (e) {}   // start again from the first event
+  }
+  // A move during the break: stop the current slide and put it back at the front of the line.
+  function pauseBreak() {
+    if (!brk) return;
+    if (!brk.cur) { dropHold(); visible = null; return; }
+    var seg = brk.cur;
+    clearTimeout(brk.timer);
+    $(seg.id).src = 'about:blank';
+    brk.queue.unshift(seg);
+    brk.cur = null; brk.shown = false;
+    dropHold(); visible = null;
+    note('break paused at ' + seg.id);
+  }
+  window.addEventListener('message', function (e) {
+    var d = e.data;
+    if (!d || !d.loadin) return;
+    if (d.loadin === 'events' && d.state === 'pass') {
+      if (brk || game || mode !== 'events') return;      // only passes actually on screen count
+      passes++;
+      note('Today\'s Events pass ' + passes + '/' + PASSES);
+      if (passes >= PASSES) startBreak();
+      return;
+    }
+    var seg = brk && brk.cur && brk.cur.id === d.loadin ? brk.cur : null;
+    if (!seg) return;
+    if (d.state === 'ready') {
+      brk.shown = true;
+      clearTimeout(brk.timer);
+      brk.timer = setTimeout(function () { finishSegment(seg, 'time limit'); }, seg.max);
+      var held = brk.hold; brk.hold = null;
+      visible = seg.id;
+      setMode('break', seg.id + ' ready');
+      setMode('break');                                  // refresh which slide is visible
+      if (held && held.id !== seg.id) blank(held.id, 700);
+    } else if (d.state === 'done') finishSegment(seg, 'done');
+    else if (d.state === 'none') finishSegment(seg, 'nothing to show');
+  });
+  // ---------------- game: when a move is detected, wait (hidden) until the replay is really playing, then cut in ----------------
   function replaying() {
     // true/false while the observer's "NEW PLAY" banner is up; null if it can't be read (different server)
     try {
@@ -75,22 +169,27 @@ var SERVER = '';
   }
   function onMove(why) {
     note('move detected: ' + why);
-    if (mode === 'pow') stopPow('move');
-    if (mode === 'lb') stopLb('move');
     if (!game) game = { since: Date.now(), shown: false, quiet: 0 };
   }
   setInterval(function () {
     if (!game) return;
     var r = replaying(), now = Date.now();
     if (!game.shown) {
-      if (r === true || (r === null && now - game.since > 2500)) { game.shown = true; setMode('game', 'replay started'); }
-      else if (now - game.since > WAIT_MS) { game = null; note('no replay appeared; staying on events'); }
+      if (r === true || (r === null && now - game.since > 2500)) {
+        game.shown = true;
+        pauseBreak();
+        setMode('game', 'replay started');
+      } else if (now - game.since > WAIT_MS) { game = null; note('no replay appeared'); if (brk && !brk.cur) nextSegment(); }
       return;
     }
     if (r === true) { game.quiet = 0; return; }
     game.quiet = game.quiet || now;
     var limit = r === null ? 15000 : HOLD_MS;
-    if (now - game.quiet >= limit) { game = null; setMode('events', 'replay finished'); }
+    if (now - game.quiet >= limit) {
+      game = null;
+      setMode('events', 'replay finished');
+      if (brk) nextSegment();                            // pick the break back up where it left off
+    }
   }, 300);
   // A move = a turn count going up in a match we have already seen. Each match is tracked separately,
   // so having two active matches never looks like a move.
@@ -110,52 +209,6 @@ var SERVER = '';
   }
   checkMoves();
   setInterval(checkMoves, 3000);
-  // ---- Plays of the Week: load in the background, show only once it's ready ----
-  function startPow() {
-    if (mode !== 'events' || game || loading) return;
-    loading = 'pow';
-    note('loading Plays of the Week');
-    $('pow').src = server + '/pow.html?embed=1' + sq + '&v=' + Date.now();
-    clearTimeout(powTimer);
-    powTimer = setTimeout(function () { stopPow('time limit'); }, POW_MAX_MS);
-  }
-  function stopPow(why) {
-    clearTimeout(powTimer);
-    $('pow').src = 'about:blank';
-    if (loading === 'pow') loading = null;
-    if (mode === 'pow') setMode('events', why);
-  }
-  // ---- Crew Credits leaderboards: same pattern as Plays of the Week ----
-  function startLb() {
-    if (mode !== 'events' || game || loading) return;
-    loading = 'lb';
-    note('loading leaderboards');
-    $('lb').src = server + '/leaders.html?embed=1' + (qs.get('board') ? '&board=' + encodeURIComponent(qs.get('board')) : '') +
-                  sq + '&v=' + Date.now();
-    clearTimeout(lbTimer);
-    lbTimer = setTimeout(function () { stopLb('time limit'); }, LB_MAX_MS);
-  }
-  function stopLb(why) {
-    clearTimeout(lbTimer);
-    $('lb').src = 'about:blank';
-    if (loading === 'lb') loading = null;
-    if (mode === 'lb') setMode('events', why);
-  }
-  window.addEventListener('message', function (e) {
-    var d = e.data;
-    if (!d) return;
-    if (d.loadin === 'pow') {
-      if (d.state === 'ready') { if (mode === 'events' && !game) setMode('pow', 'plays ready'); else stopPow('busy'); }
-      else if (d.state === 'done') stopPow('plays finished');
-      else if (d.state === 'none') stopPow('no plays this week');
-    } else if (d.loadin === 'lb') {
-      if (d.state === 'ready') { if (mode === 'events' && !game) setMode('lb', 'leaderboards ready'); else stopLb('busy'); }
-      else if (d.state === 'done') stopLb('leaderboards finished');
-      else if (d.state === 'none') stopLb('no crew credits yet');
-    }
-  });
-  if (POW_MS > 0) setInterval(startPow, POW_MS);
-  if (LB_MS > 0) setInterval(startLb, LB_MS);
   note('started');
   setTimeout(function () { location.reload(); }, 12 * 3600 * 1000);
 })();
