@@ -9,6 +9,7 @@
   Score = damage dealt to other teams + 40 per knockout. Only plays from the last 7 days count.
   Used inside tv.html; can also be opened on its own:  http://<pi-ip>:8090/pow.html
   Optional URL params:  count=3   how many plays     days=7   how far back to look
+                        speed=1   replay speed (1 = same speed as live play; 0.5 = half, 2 = double)
 -->
 <style>
   html, body { margin:0; height:100%; background:#000; overflow:hidden; }
@@ -64,6 +65,8 @@ var SERVER = '';
   var EMBED = qs.get('embed') === '1';
   var COUNT = Math.max(1, +(qs.get('count') || 3)), DAYS = Math.max(1, +(qs.get('days') || 7));
   var KO_POINTS = 40, CARD_MS = 3500, HOLD_MS = 2500;
+  // Replays run on a fixed 60-steps-per-second clock (live play speed), whatever the TV's refresh rate.
+  var SPEED = Math.min(4, Math.max(0.25, +(qs.get('speed') || 1) || 1)), STEP_MS = 1000 / 60, MAX_CATCHUP_MS = 250;
   var VW = 1840, VH = 760;
   var $ = function (s) { return document.querySelector(s); };
 
@@ -138,7 +141,7 @@ var SERVER = '';
     var L = window.LoadIn, RV = window.LoadInRender, RN = RV.create(), ctx = $('#cv').getContext('2d');
     var WEAPONS = L.WEAPONS || {}, COLORS = L.TEAM_COLORS;
     var cam = { x: L.W / 2, y: L.H / 2, z: 1.8 };
-    var R = { list: [], i: 0, phase: 'idle', st: null, runner: null, active: null, until: 0 };
+    var R = { list: [], i: 0, phase: 'idle', st: null, runner: null, active: null, until: 0, acc: 0, last: 0 };
 
     function wormOf(id) { return R.st && R.st.worms.find(function (w) { return w.id === id; }); }
     function snap(st, worms) {
@@ -150,7 +153,7 @@ var SERVER = '';
       });
     }
     function prep(play) {   // rebuild the arena as it was just before the play, then set up its replay
-      var m = play.match, st = L.newState(m.seed, m.config.roster);
+      var m = play.match, st = L.newState(m.seed, m.config.roster, m.config.map);
       for (var i = 0; i < play.idx; i++) {
         var t = m.turns[i]; (t.data.ops || []).forEach(function (op) { L.applyOp(st.m, op); }); snap(st, t.data.worms);
       }
@@ -192,9 +195,13 @@ var SERVER = '';
     function frame(now) {
       requestAnimationFrame(frame);
       if (!R.st) return;
-      if (R.phase === 'card' && now >= R.until) { $('#card').classList.remove('show'); R.phase = 'replay'; }
+      if (R.phase === 'card' && now >= R.until) { $('#card').classList.remove('show'); R.phase = 'replay'; R.acc = 0; R.last = now; }
       if (R.phase === 'replay') {
-        for (var k = 0; k < 2; k++) if (R.runner.step()) { R.phase = 'hold'; R.until = now + HOLD_MS; break; }
+        R.acc += Math.min(MAX_CATCHUP_MS, Math.max(0, now - R.last)) * SPEED; R.last = now;
+        while (R.acc >= STEP_MS) {
+          R.acc -= STEP_MS;
+          if (R.runner.step()) { R.phase = 'hold'; R.until = now + HOLD_MS; break; }
+        }
       } else if (R.phase !== 'card') L.tickFx(R.st);
       if (R.phase === 'hold' && now >= R.until && !(RN.emoting && RN.emoting(R.st))) {
         R.i++;

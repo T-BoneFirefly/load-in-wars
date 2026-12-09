@@ -393,10 +393,132 @@
   function create() {
     const terrCv = canvas(W, H), tctx = terrCv.getContext('2d'), timg = tctx.createImageData(W, H);
     let bgCv = canvas(W, H), lay = null;
+    // Centerhung board: live mini-view of the arena, masked to the screen pixels that are still standing.
+    const BQ = 2, STRIP = 22;                           // board canvas resolution multiplier; caption strip height (world units)
+    let boardCv = null, maskCv = null, thumbCv = null;
+    function setupBoard() {
+      const b = lay && lay.board;
+      if (!b) { boardCv = maskCv = thumbCv = null; return; }
+      boardCv = canvas(b.sw * BQ, b.sh * BQ); maskCv = canvas(b.sw * BQ, b.sh * BQ);
+      thumbCv = canvas(b.sw * BQ, Math.round(b.sw * BQ * H / W));
+    }
+    function rebuildBoard(st) {                         // after any terrain change: screen mask + terrain thumbnail
+      const b = lay && lay.board; if (!b || !maskCv) return;
+      const one = canvas(b.sw, b.sh), oc = one.getContext('2d'), id = oc.createImageData(b.sw, b.sh);
+      for (let y = 0; y < b.sh; y++) for (let x = 0; x < b.sw; x++)
+        if (st.m[(b.sy + y) * W + b.sx + x] === T.BOARD) id.data[(y * b.sw + x) * 4 + 3] = 255;
+      oc.putImageData(id, 0, 0);
+      const mc = maskCv.getContext('2d'); mc.clearRect(0, 0, maskCv.width, maskCv.height);
+      mc.imageSmoothingEnabled = false; mc.drawImage(one, 0, 0, maskCv.width, maskCv.height);
+      const tc = thumbCv.getContext('2d'); tc.clearRect(0, 0, thumbCv.width, thumbCv.height);
+      tc.drawImage(terrCv, 0, 0, W, H, 0, 0, thumbCv.width, thumbCv.height);
+    }
+    function drawBoard(ctx, st, now, activeId) {
+      const b = lay && lay.board; if (!b || !boardCv) return;
+      const g = boardCv.getContext('2d'), bw = boardCv.width, bh = boardCv.height, strip = STRIP * BQ, vh = bh - strip;
+      const mj = lay.map === 'monster_jam';
+      g.globalCompositeOperation = 'source-over';
+      g.fillStyle = mj ? '#120a04' : '#06102a'; g.fillRect(0, 0, bw, bh);
+      const s = Math.min(bw / W, vh / H), tw = W * s, th = H * s, ox = (bw - tw) / 2, oy = (vh - th) / 2;
+      g.globalAlpha = 0.95; g.drawImage(thumbCv, ox, oy, tw, th); g.globalAlpha = 1;
+      g.fillStyle = mj ? 'rgba(120,70,30,.8)' : 'rgba(120,160,255,.6)'; g.fillRect(ox, oy + PIT * s, tw, Math.max(1, (H - PIT) * s));
+      for (const p of st.proj) { g.fillStyle = '#fff'; g.fillRect(ox + p.x * s - 2, oy + p.y * s - 2, 4, 4); }
+      for (const w of st.worms) {
+        if (!w.alive) continue;
+        const x = ox + w.x * s, y = oy + w.y * s, act = w.id === activeId;
+        g.fillStyle = TEAM_COLORS[w.team]; g.beginPath(); g.arc(x, y, act ? 5 : 4, 0, 7); g.fill();
+        if (act && (now / 300 | 0) % 2) { g.strokeStyle = '#fff'; g.lineWidth = 2; g.stroke(); }
+      }
+      // caption strip
+      g.fillStyle = mj ? '#ff7a00' : '#0c6de9'; g.fillRect(0, vh, bw, strip);
+      g.fillStyle = mj ? '#140800' : '#ffffff'; g.font = `bold ${14 * BQ / 2 * 1.3 | 0}px system-ui, sans-serif`; g.textBaseline = 'middle';
+      const alive = st.worms.filter(w => w.alive);
+      if (mj) {
+        g.textAlign = 'left'; g.fillText('MONSTER JAM', 8, vh + strip / 2);
+        g.textAlign = 'right'; g.fillText(alive.length + ' CREW LEFT', bw - 8, vh + strip / 2);
+      } else {
+        const teams = {};
+        st.worms.forEach(w => { const t = teams[w.team] || (teams[w.team] = { hp: 0, max: 0 }); t.hp += w.alive ? w.hp : 0; t.max += w.maxHp; });
+        let best = null; for (const k in teams) if (!best || teams[k].hp / teams[k].max > teams[best].hp / teams[best].max) best = k;
+        g.textAlign = 'left'; g.fillText('SCORE', 8, vh + strip / 2);
+        if (best !== null) {
+          const sc = (10 * teams[best].hp / teams[best].max).toFixed(3);
+          g.textAlign = 'right'; g.fillStyle = TEAM_COLORS[best]; g.fillText(L.TEAM_NAMES[best].toUpperCase(), bw - 8 - g.measureText(' ' + sc).width, vh + strip / 2);
+          g.fillStyle = '#fff'; g.fillText(' ' + sc, bw - 8, vh + strip / 2);
+        }
+      }
+      // LED texture
+      g.fillStyle = 'rgba(0,0,0,.28)';
+      for (let y = 0; y < bh; y += 3) g.fillRect(0, y, bw, 1);
+      g.globalCompositeOperation = 'destination-in'; g.drawImage(maskCv, 0, 0); g.globalCompositeOperation = 'source-over';
+      ctx.drawImage(boardCv, b.sx, b.sy, b.sw, b.sh);
+    }
 
     // ---------- background (decor only, no collision) ----------
+    function crowd(b, rnd, far, near, topFar, topNear, tint) {   // upper-deck crowd wedge
+      b.fillStyle = tint; b.beginPath(); b.moveTo(far, topFar); b.lineTo(near, topNear); b.lineTo(near, FLOOR); b.lineTo(far, FLOOR); b.closePath(); b.fill();
+      for (let row = 0; row < 22; row++) for (let i = 0; i < 50; i++) {
+        const t = rnd(), x = far + (near - far) * t, top = topFar + (topNear - topFar) * t, y = top + row * ((FLOOR - 60 - top) / 22) + rnd() * 6;
+        const phone = rnd() < 0.05;
+        b.fillStyle = phone ? 'rgba(255,255,230,0.8)' : `rgba(${140 + rnd() * 100},${120 + rnd() * 80},${150 + rnd() * 90},${0.08 + rnd() * 0.14})`;
+        b.fillRect(x, y, phone ? 2 : 3, phone ? 2 : 3);
+      }
+    }
+    function bgMonsterJam(st) {
+      const b = bgCv.getContext('2d'), rnd = L.rng((st.seed ^ 0x2468ace) >>> 0);
+      const g = b.createLinearGradient(0, 0, 0, H);
+      g.addColorStop(0, '#05060c'); g.addColorStop(0.6, '#1a0f0a'); g.addColorStop(1, '#2a160a');
+      b.fillStyle = g; b.fillRect(0, 0, W, H);
+      b.strokeStyle = 'rgba(255,255,255,0.05)'; b.lineWidth = 2;
+      for (let x = 0; x < W; x += 140) { b.beginPath(); b.moveTo(x, 0); b.lineTo(x + 70, 40); b.lineTo(x + 140, 0); b.stroke(); }
+      crowd(b, rnd, 0, lay.standL + 260, 120, 330, 'rgba(40,24,16,0.9)');
+      crowd(b, rnd, W, lay.standR - 260, 120, 330, 'rgba(40,24,16,0.9)');
+      for (const tx of [lay.standL + 120, lay.standR - 130]) {          // light towers
+        b.fillStyle = '#2a2d38'; b.fillRect(tx, 90, 10, FLOOR - 90);
+        b.fillStyle = '#3a3d48'; b.fillRect(tx - 30, 80, 70, 22);
+        for (let k = 0; k < 5; k++) { b.fillStyle = 'rgba(255,240,200,0.9)'; b.fillRect(tx - 26 + k * 13, 84, 9, 14); }
+      }
+      // dasher wall with signage behind the dirt
+      const panels = ['MONSTER JAM', 'LOAD-IN WARS', 'MUD PIT', 'CREW TRUCKS', 'MONSTER JAM'];
+      for (let x = lay.standL, i = 0; x < lay.standR; x += 220, i++) {
+        b.fillStyle = i % 2 ? '#ff7a00' : '#1c1c22'; b.fillRect(x, FLOOR - 140, 216, 40);
+        b.fillStyle = i % 2 ? '#140800' : '#ff7a00'; b.font = 'bold 20px system-ui, sans-serif'; b.textAlign = 'center';
+        b.fillText(panels[i % panels.length], x + 108, FLOOR - 113);
+      }
+      // pennant strings
+      b.lineWidth = 1;
+      for (let s2 = 0; s2 < 2; s2++) {
+        const y0 = 170 + s2 * 90; b.strokeStyle = 'rgba(200,200,210,0.25)'; b.beginPath(); b.moveTo(lay.standL, y0); b.quadraticCurveTo(W / 2, y0 + 60, lay.standR, y0); b.stroke();
+        for (let i = 0; i <= 30; i++) {
+          const t = i / 30, x = lay.standL + (lay.standR - lay.standL) * t, y = y0 + 120 * t * (1 - t) * 1;
+          b.fillStyle = ['#ff7a00', '#ffd400', '#e0352b', '#2f6fd6'][i % 4]; b.beginPath(); b.moveTo(x - 5, y); b.lineTo(x + 5, y); b.lineTo(x, y + 12); b.fill();
+        }
+      }
+    }
+    function bgGymnastics(st) {
+      const b = bgCv.getContext('2d'), rnd = L.rng((st.seed ^ 0x13579bd) >>> 0);
+      const g = b.createLinearGradient(0, 0, 0, H);
+      g.addColorStop(0, '#060a18'); g.addColorStop(0.6, '#0e1a3a'); g.addColorStop(1, '#16244a');
+      b.fillStyle = g; b.fillRect(0, 0, W, H);
+      b.strokeStyle = 'rgba(255,255,255,0.06)'; b.lineWidth = 2;
+      for (let x = 0; x < W; x += 110) { b.beginPath(); b.moveTo(x, 0); b.lineTo(x + 55, 50); b.lineTo(x + 110, 0); b.stroke(); }
+      b.beginPath(); b.moveTo(0, 50); b.lineTo(W, 50); b.stroke();
+      crowd(b, rnd, 0, lay.standL + 240, 110, 320, 'rgba(22,30,62,0.9)');
+      crowd(b, rnd, W, lay.standR - 240, 110, 320, 'rgba(22,30,62,0.9)');
+      // apparatus banners on the back wall
+      b.textAlign = 'center';
+      for (const [x, , text] of lay.labels) {
+        b.fillStyle = 'rgba(80,90,110,0.6)'; b.fillRect(x - 1, 50, 2, FLOOR - 320 - 50);
+        b.fillStyle = '#0c6de9'; b.fillRect(x - 46, FLOOR - 320, 92, 30);
+        b.fillStyle = '#ffffff'; b.font = 'bold 16px system-ui, sans-serif'; b.fillText(text, x, FLOOR - 299);
+      }
+      b.fillStyle = 'rgba(255,255,255,0.07)'; b.font = 'bold 90px system-ui, sans-serif'; b.fillText('GYMNASTICS', W / 2, FLOOR - 150);
+    }
     function buildBg(st) {
       lay = st.layout;
+      setupBoard();
+      if (lay.map === 'monster_jam') return bgMonsterJam(st);
+      if (lay.map === 'gymnastics') return bgGymnastics(st);
       const b = bgCv.getContext('2d'), rnd = L.rng((st.seed ^ 0x1234567) >>> 0);
       const g = b.createLinearGradient(0, 0, 0, H);
       g.addColorStop(0, '#03040a'); g.addColorStop(0.65, '#110b22'); g.addColorStop(1, '#1b0e2b');
@@ -492,6 +614,35 @@
           else if (x % 3 === 0 && y % 3 === 0) { out[0] = 75; out[1] = 75; out[2] = 82; }
           else { out[0] = 30 + n; out[1] = 30 + n; out[2] = 34 + n; }
           break;
+        case T.DIRT: {
+          const k = y % 34 < 2 ? 12 : 0, sp = (n > 13) ? 22 : 0;
+          if (top < 3) { out[0] = 78 + n; out[1] = 52 + (n >> 1); out[2] = 30; }
+          else { out[0] = 112 + n - k + sp; out[1] = 76 + (n >> 1) - k + (sp >> 1); out[2] = 44 - (k >> 1); }
+          break;
+        }
+        case T.CAR: {
+          const pal = [[168, 44, 40], [46, 96, 160], [206, 172, 42], [58, 124, 64], [130, 130, 140]];
+          const c = pal[(((x / 64) | 0) * 7 + ((y / 20) | 0) * 3) % 5];
+          if (y % 20 < 1 || top < 1) { out[0] = 25; out[1] = 25; out[2] = 30; }
+          else if (n > 13) { out[0] = 120; out[1] = 62; out[2] = 30; }          // rust
+          else if (y % 20 < 7 && x % 64 > 30 && x % 64 < 52) { out[0] = 150; out[1] = 190; out[2] = 210; }   // window
+          else { out[0] = c[0] + (n >> 1); out[1] = c[1] + (n >> 1); out[2] = c[2] + (n >> 1); }
+          break;
+        }
+        case T.TIRE:
+          if ((x + y) % 7 < 2) { out[0] = 52; out[1] = 52; out[2] = 58; } else { out[0] = 20 + (n >> 1); out[1] = 20 + (n >> 1); out[2] = 24; }
+          break;
+        case T.MAT:
+          if (top < 3) { out[0] = 120; out[1] = 180; out[2] = 255; }
+          else if (x % 60 < 1) { out[0] = 20; out[1] = 60; out[2] = 150; }
+          else { out[0] = 30 + n; out[1] = 96 + n; out[2] = 210; }
+          break;
+        case T.BEAM:
+          if (top < 2) { out[0] = 226; out[1] = 200; out[2] = 160; } else { out[0] = 186 + (n >> 1); out[1] = 152 + (n >> 1); out[2] = 112; }
+          break;
+        case T.BOARD:
+          if (x % 3 === 0 || y % 3 === 0) { out[0] = 4; out[1] = 4; out[2] = 8; } else { out[0] = 14; out[1] = 16; out[2] = 24; }
+          break;
         default: // road case
           if (top === 0 || (x + y) % 16 < 2) { out[0] = 160; out[1] = 165; out[2] = 175; } else { out[0] = 26 + n; out[1] = 26 + n; out[2] = 30 + n; }
       }
@@ -513,6 +664,7 @@
         }
       }
       tctx.putImageData(timg, 0, 0, x0, y0, x1 - x0, y1 - y0);
+      rebuildBoard(st);
     }
     function sync(st) {
       if (st.layout !== lay) { buildBg(st); st.dirty = true; }
@@ -553,6 +705,7 @@
     }
 
     function beams(ctx, now) {
+      if (lay.map === 'monster_jam' || lay.map === 'gymnastics') return beamsAlt(ctx, now);
       ctx.save(); ctx.globalCompositeOperation = 'lighter';
       const cols = ['255,80,220', '80,170,255', '255,190,60', '90,255,190'];
       let i = 0;
@@ -570,7 +723,29 @@
       ctx.restore();
     }
 
+    function beamsAlt(ctx, now) {
+      ctx.save(); ctx.globalCompositeOperation = 'lighter';
+      const cone = (x, y, tx, ty, spread, c, a) => {
+        const g = ctx.createLinearGradient(x, y, tx, ty);
+        g.addColorStop(0, `rgba(${c},${a})`); g.addColorStop(1, `rgba(${c},0)`);
+        const dx = tx - x, dy = ty - y, len = Math.hypot(dx, dy) || 1, nx = -dy / len * spread, ny = dx / len * spread;
+        ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(tx + nx, ty + ny); ctx.lineTo(tx - nx, ty - ny); ctx.fill();
+      };
+      if (lay.map === 'monster_jam') {
+        const towers = [lay.standL + 125, lay.standR - 125];
+        towers.forEach((x, i) => {
+          for (let k = 0; k < 2; k++) {
+            const tx = W / 2 + Math.sin(now / 2300 + i * 2 + k * 1.7) * 600 * (i ? -1 : 1);
+            cone(x, 92, tx, FLOOR, 90, '255,235,190', 0.13);
+          }
+        });
+      } else {
+        lay.labels.forEach((l, i) => cone(l[0] + Math.sin(now / 1900 + i) * 30, 0, l[0], FLOOR, 70, i % 2 ? '170,200,255' : '255,255,255', 0.09));
+      }
+      ctx.restore();
+    }
     function drawPit(ctx, now) {
+      if (lay.map === 'monster_jam' || lay.map === 'gymnastics') return drawPitAlt(ctx, now);
       const pg = ctx.createLinearGradient(0, PIT, 0, H); pg.addColorStop(0, '#2b1a55'); pg.addColorStop(1, '#0a0716');
       ctx.fillStyle = pg; ctx.fillRect(-2000, PIT, W + 4000, H - PIT + 400);
       ctx.strokeStyle = 'rgba(160,120,255,.6)'; ctx.lineWidth = 2; ctx.beginPath();
@@ -580,6 +755,25 @@
       ctx.fillText('THE PIT', lay.pitX + lay.pitW / 2, PIT - 6);
     }
 
+    function drawPitAlt(ctx, now) {
+      const mj = lay.map === 'monster_jam';
+      const pg = ctx.createLinearGradient(0, PIT, 0, H);
+      pg.addColorStop(0, mj ? '#3a2414' : '#16244a'); pg.addColorStop(1, mj ? '#120904' : '#060a18');
+      ctx.fillStyle = pg; ctx.fillRect(-2000, PIT, W + 4000, H - PIT + 400);
+      if (!mj) {                                                  // foam cubes in the pit
+        const cols = ['#ff5a7a', '#ffd400', '#3fd0ff', '#7dff3a', '#b46bff', '#ff9a3a'];
+        for (let row = 0; row < 3; row++) for (let x = lay.pitX + (row % 2) * 6; x < lay.pitX + lay.pitW - 10; x += 13) {
+          const k = (x * 7 + row * 13) % cols.length, y = PIT - 12 - row * 11 + Math.sin(now / 600 + x) * 1.2;
+          ctx.fillStyle = cols[k]; ctx.save(); ctx.translate(x + 6, y + 5); ctx.rotate(((x * 31 + row * 7) % 9 - 4) * 0.06);
+          ctx.fillRect(-6, -5, 12, 10); ctx.restore();
+        }
+      }
+      ctx.strokeStyle = mj ? 'rgba(170,120,70,.7)' : 'rgba(140,180,255,.6)'; ctx.lineWidth = 2; ctx.beginPath();
+      for (let x = -40; x <= W + 40; x += 10) ctx.lineTo(x, PIT + Math.sin(x / 40 + now / (mj ? 900 : 500)) * 2);
+      ctx.stroke();
+      ctx.font = 'bold 12px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = mj ? 'rgba(255,190,120,.8)' : 'rgba(210,225,255,.8)';
+      ctx.fillText(mj ? 'MUD PIT' : 'FOAM PIT', lay.pitX + lay.pitW / 2, mj ? PIT - 6 : FLOOR + 14);
+    }
     // Draws the world through the camera. Leaves the world transform applied for overlays.
     function draw(ctx, st, now, o) {
       sync(st);
@@ -592,6 +786,7 @@
       beams(ctx, now);
       ctx.drawImage(terrCv, 0, 0);
       drawPit(ctx, now);
+      drawBoard(ctx, st, now, o.activeId);
       const emo = st._emo ? st._emo.active : {};
       for (const w of st.worms) {
         const em = emo[w.id];

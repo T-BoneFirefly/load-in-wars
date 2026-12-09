@@ -87,7 +87,7 @@ const WEAPON_KEYS = Object.keys(WEAPONS);
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
 let me = JSON.parse(localStorage.getItem('loadin_me') || 'null');
-let pollTimer = null, rafId = null, G = null, RN = null;
+let pollTimer = null, rafId = null, G = null, RN = null, ARENA_NAMES = {};
 
 async function api(path, body) {
   const r = await fetch('/api/' + path, {
@@ -150,13 +150,17 @@ async function showLobby() {
           <input id="mname" placeholder="Match name" value="Load-In" maxlength="40" style="flex:1">
           <label class="dim">Turn timer <select id="mto"><option value="4">4h</option><option value="12">12h</option><option value="24" selected>24h</option><option value="48">48h</option></select></label>
         </div>
-        <label class="dim"><input type="checkbox" id="mbal" checked> Balance uneven teams (smaller teams get more HP per worm)</label>
+        <div class="row" style="margin-bottom:8px"><label class="dim">Arena <select id="marena"></select></label><span class="dim" id="marenaNote" style="font-size:12px"></span></div>
+          <label class="dim"><input type="checkbox" id="mbal" checked> Balance uneven teams (smaller teams get more HP per worm)</label>
         <p class="dim" style="margin:10px 0 4px">Pick 2–8 players and assign teams. Any mix works (2v2, 3v3v2, 1v3, free-for-all…).</p>
         <div id="roster"></div>
         <div class="row" style="margin-top:10px"><button class="primary" id="create">Start match</button><span class="err" id="cerr"></span></div>
       </div>
     </div>`;
-  const players = await api('players');
+  const [players, arenas] = await Promise.all([api('players'), api('maps').catch(() => [{ key: 'loadin', name: 'Load-In', available: true, unlocked: true }])]);
+  ARENA_NAMES = {}; arenas.forEach(a => { ARENA_NAMES[a.key] = a.name; });
+  $('#marena').innerHTML = arenas.map(a => `<option value="${a.key}" ${a.available ? '' : 'disabled'}>${a.unlocked ? '' : '🔒 '}${esc(a.name)}${a.admin_only ? ' (admin test)' : a.unlocked ? '' : ' (locked)'}</option>`).join('');
+  $('#marena').onchange = () => { const a = arenas.find(x => x.key === $('#marena').value); $('#marenaNote').textContent = a && a.admin_only ? 'Locked for everyone else. Admin test match.' : ''; };
   $('#roster').innerHTML = players.map(p => `
     <div class="rosterRow">
       <label><input type="checkbox" data-id="${p.id}" ${p.id === me.id ? 'checked' : ''}> ${esc(p.name)}</label>
@@ -165,7 +169,7 @@ async function showLobby() {
   $('#create').onclick = async () => {
     const roster = [...document.querySelectorAll('#roster input:checked')].map(cb => ({ id: +cb.dataset.id, team: +$(`select[data-team="${cb.dataset.id}"]`).value }));
     try {
-      const r = await api('matches', { name: $('#mname').value, timeout_h: +$('#mto').value, balance: $('#mbal').checked, roster });
+      const r = await api('matches', { name: $('#mname').value, timeout_h: +$('#mto').value, balance: $('#mbal').checked, roster, map: $('#marena').value });
       location.hash = '#/match/' + r.id;
     } catch (e) { $('#cerr').textContent = e.message; }
   };
@@ -179,7 +183,7 @@ async function showLobby() {
         ? `<span class="pill">${m.winner >= 0 ? TEAM_NAMES[m.winner] + ' won' : 'Closed / draw'}</span>`
         : mine ? `<span class="pill turn">YOUR TURN · ${timeLeft(m.turn_started, m.timeout_h)}</span>`
                : `<span class="pill">${esc(m.current_name || '')}’s turn</span>`;
-      return `<div class="match ${mine ? 'yours' : ''}" data-id="${m.id}"><div style="flex:1"><b>${esc(m.name)}</b> <span class="dim">#${m.id} · ${m.turns} turns</span><br><small>${teams}</small></div>${status}</div>`;
+      return `<div class="match ${mine ? 'yours' : ''}" data-id="${m.id}"><div style="flex:1"><b>${esc(m.name)}</b> <span class="dim">#${m.id} · ${m.turns} turns${m.map && m.map !== 'loadin' ? ' · ' + esc(ARENA_NAMES[m.map] || m.map) : ''}</span><br><small>${teams}</small></div>${status}</div>`;
     }).join('') : '<p class="dim">No matches yet.</p>';
     document.querySelectorAll('.match').forEach(el => el.onclick = () => { location.hash = '#/match/' + el.dataset.id; });
   };
@@ -233,7 +237,7 @@ async function loadMatch(first) {
     stopAll(); return;
   }
   if (first) {
-    G.st = L.newState(m.seed, m.config.roster);
+    G.st = L.newState(m.seed, m.config.roster, m.config.map);
     const seen = +(localStorage.getItem('loadin_seen_' + m.id) || 0);
     const start = Math.max(0, Math.min(m.turns.length, Math.max(seen, m.turns.length - 8)));
     for (let i = 0; i < start; i++) applyFast(m.turns[i]);
@@ -366,6 +370,9 @@ function liveTick() {
   if (w.rope) { if (G.keys.KeyW) code |= 16; if (G.keys.KeyS) code |= 32; }
   else if (G.jump) code |= G.jump;
   G.jump = 0;
+  // Aiming a directional weapon turns the worm. Saved with the input so replays turn the same way.
+  const kind = WEAPONS[G.weapon].kind;
+  if (!w.rope && !G.buildMode && (kind === 'proj' || kind === 'crawl')) code |= Math.cos(G.angle * Math.PI / 180) >= 0 ? 128 : 64;
   const wasRope = !!w.rope;
   L.controlTick(st, w, code, G.ctl); L.tickFx(st);
   record(code);
@@ -665,12 +672,11 @@ function drawOverlay(ctx, now) {
   }
   if (wp.kind === 'proj') {
     const len = 26 + G.power * 0.7;
-    w.face = ca >= 0 ? 1 : -1;
     ctx.strokeStyle = 'rgba(255,180,0,.9)'; ctx.lineWidth = 1.5; ctx.setLineDash([4, 4]);
     ctx.beginPath(); ctx.moveTo(w.x, w.y); ctx.lineTo(w.x + ca * len, w.y - sa * len); ctx.stroke(); ctx.setLineDash([]);
     ctx.beginPath(); ctx.arc(w.x + ca * len, w.y - sa * len, 4, 0, 7); ctx.stroke();
   } else if (wp.kind === 'crawl') {
-    const d = ca >= 0 ? 1 : -1; w.face = d;
+    const d = ca >= 0 ? 1 : -1;
     ctx.fillStyle = 'rgba(255,180,0,.9)';
     ctx.beginPath(); ctx.moveTo(w.x + d * 34, w.y); ctx.lineTo(w.x + d * 20, w.y - 7); ctx.lineTo(w.x + d * 20, w.y + 7); ctx.fill();
   } else if (wp.kind === 'drop') {

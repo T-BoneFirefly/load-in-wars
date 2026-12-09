@@ -253,7 +253,7 @@ var SERVER = '';
     }
     function boot(m) {
       O.match = m; O.loadedAt = Date.now() / 1000;
-      O.st = L.newState(m.seed, m.config.roster);
+      O.st = L.newState(m.seed, m.config.roster, m.config.map);
       O.applied = 0; O.queue = []; O.runner = null; O.replaying = null; O.plays = []; O.lastTurn = null; O.lastPre = null;
       var n = m.turns.length;
       for (var i = 0; i < n - 1; i++) applyFast(m.turns[i]);

@@ -8,7 +8,14 @@
   const MAX_FUEL = 150, JUMP_COST = 15, TAPES_PER_TURN = 3, TAPE_LEN = 380;
   const CASE_W = 40, CASE_H = 26, BUILD_RANGE = 160;
   // Terrain material types (all solid; type only changes how it's drawn)
-  const T = { CONCRETE: 1, STEEL: 2, CASE: 3, DECK: 4, LED: 5, SEAT: 6, SPEAKER: 7 };
+  const T = { CONCRETE: 1, STEEL: 2, CASE: 3, DECK: 4, LED: 5, SEAT: 6, SPEAKER: 7,
+              DIRT: 8, CAR: 9, TIRE: 10, MAT: 11, BEAM: 12, BOARD: 13 };
+  // Arenas. 'loadin' is the original concert load-in; the others unlock through Crew Credits.
+  const MAPS = {
+    loadin:      { name: 'Load-In' },
+    monster_jam: { name: 'Monster Jam', unlock: 'Monster Jam' },
+    gymnastics:  { name: 'Gymnastics', unlock: 'Gymnastics' }
+  };
 
   const TEAM_COLORS = ['#e74c3c', '#3498db', '#2ecc71', '#f1c40f', '#9b59b6', '#e67e22', '#1abc9c', '#ff6fb5'];
   const TEAM_NAMES = ['Red', 'Blue', 'Green', 'Gold', 'Purple', 'Orange', 'Teal', 'Pink'];
@@ -179,6 +186,160 @@
     return { m, layout: L };
   }
 
+  // ---------- Extra arenas (Monster Jam, Gymnastics) ----------
+  // Both are built left-to-right, then mirrored half the time like the original arena.
+  function fillCircle(m, cx, cy, r, type) {
+    for (let y = Math.max(0, cy - r); y <= Math.min(PIT - 1, cy + r); y++)
+      for (let x = Math.max(0, cx - r); x <= Math.min(W - 1, cx + r); x++)
+        if ((x - cx) * (x - cx) + (y - cy) * (y - cy) <= r * r) m[y * W + x] = type;
+  }
+  // Seating at both ends: stepped tiers (jump to climb), like the original bowl.
+  function addStands(m, L, ri, lo, hi) {
+    const tierW = 34, rise = 30, nl = ri(lo, hi), nr = ri(lo, hi);
+    for (let i = 0; i < nl; i++) {
+      const top = FLOOR - (nl - i) * rise;
+      addRect(m, i * tierW, top, tierW, FLOOR - top, T.CONCRETE); addRect(m, i * tierW, top, tierW, 5, T.SEAT);
+    }
+    for (let i = 0; i < nr; i++) {
+      const top = FLOOR - (nr - i) * rise, x = W - (i + 1) * tierW;
+      addRect(m, x, top, tierW, FLOOR - top, T.CONCRETE); addRect(m, x, top, tierW, 5, T.SEAT);
+    }
+    L.standL = nl * tierW; L.standR = W - nr * tierW;
+  }
+  // Centerhung board: steel frame on two cables, with an LED screen face. Reachable by tape from the floor.
+  function addBoard(m, L) {
+    const bw = 240, bh = 116, bx = (W - bw) / 2, by = 300;
+    addRect(m, bx + 28, 0, 3, by, T.STEEL); addRect(m, bx + bw - 31, 0, 3, by, T.STEEL);
+    addRect(m, bx, by, bw, bh, T.STEEL);
+    addRect(m, bx + 6, by + 8, bw - 12, bh - 16, T.BOARD);
+    L.board = { x: bx, y: by, w: bw, h: bh, sx: bx + 6, sy: by + 8, sw: bw - 12, sh: bh - 16 };
+  }
+  function mirrorArena(m, L) {
+    for (let y = 0; y < H; y++) {
+      const o = y * W;
+      for (let x = 0; x < W / 2; x++) { const t = m[o + x]; m[o + x] = m[o + W - 1 - x]; m[o + W - 1 - x] = t; }
+    }
+    L.pitX = W - L.pitX - L.pitW;
+    const sl = L.standL; L.standL = W - L.standR; L.standR = W - sl;
+    L.labels = L.labels.map(l => [W - l[0], l[1], l[2]]);
+    const b = L.board; b.x = W - b.x - b.w; b.sx = W - b.sx - b.sw;
+  }
+  function genMonsterJam(seed) {
+    const rnd = rng((seed ^ 0x4d4a4d4a) >>> 0), ri = (a, b) => a + Math.floor(rnd() * (b - a + 1));
+    const m = new Uint8Array(W * H), L = { map: 'monster_jam', labels: [] };
+    addRect(m, 0, FLOOR, W, PIT - FLOOR, T.DIRT);
+    addStands(m, L, ri, 5, 7);
+    // Mud pit in one of the outer thirds
+    L.pitW = ri(90, 120);
+    L.pitX = ri(L.standL + 380, L.standL + 560);
+    const surf = new Int16Array(W).fill(FLOOR);
+    const blocked = x => x > L.pitX - 60 && x < L.pitX + L.pitW + 60;
+    // Dirt jumps (smooth humps; walkable slopes)
+    let cx = L.standL + 70;
+    while (cx < L.standR - 220) {
+      const wj = ri(150, 240), hj = ri(50, 125);
+      let clear = true;
+      for (let x = cx; x < cx + wj; x += 4) if (blocked(x) || Math.abs(x - W / 2) < 50) { clear = false; break; }
+      if (clear) {
+        for (let i = 0; i < wj; i++) {
+          const h = Math.round(hj * Math.pow(Math.sin(Math.PI * i / wj), 0.9));
+          if (h > 0) { addRect(m, cx + i, FLOOR - h, 1, h, T.DIRT); surf[cx + i] = FLOOR - h; }
+        }
+        cx += wj + ri(70, 170);
+      } else cx += 40;
+    }
+    const flat = (x, w) => { for (let k = x - 6; k < x + w + 6; k++) if (k < L.standL + 10 || k >= L.standR - 10 || surf[k] !== FLOOR || blocked(k)) return false; return true; };
+    // Parked monster truck (tires + body = big cover)
+    for (let tries = 0; tries < 60; tries++) {
+      const tx = ri(L.standL + 20, L.standR - 140);
+      if (!flat(tx, 120)) continue;
+      fillCircle(m, tx + 22, FLOOR - 21, 21, T.TIRE); fillCircle(m, tx + 98, FLOOR - 21, 21, T.TIRE);
+      addRect(m, tx + 4, FLOOR - 64, 112, 24, T.CAR); addRect(m, tx + 58, FLOOR - 84, 42, 20, T.CAR);
+      for (let k = tx - 6; k < tx + 126; k++) surf[k] = FLOOR - 1;
+      L.truck = [tx, FLOOR - 84];
+      break;
+    }
+    // Junk car stacks
+    let stacks = ri(2, 3);
+    for (let tries = 0; tries < 120 && stacks > 0; tries++) {
+      const x = ri(L.standL + 20, L.standR - 90);
+      if (!flat(x, 70)) continue;
+      const n = ri(1, 3);
+      for (let k = 0; k < n; k++) addRect(m, x + ((k % 2) ? 4 : 0), FLOOR - 20 * (k + 1), 64, 20, T.CAR);
+      for (let k = x - 6; k < x + 76; k++) surf[k] = FLOOR - 1;
+      stacks--;
+    }
+    clearRect(m, L.pitX, FLOOR - 1, L.pitW, H - FLOOR + 1);
+    addBoard(m, L);
+    clearRect(m, 0, PIT, W, H - PIT);
+    L.mirror = rnd() < 0.5;
+    if (L.mirror) mirrorArena(m, L);
+    return { m, layout: L };
+  }
+  function genGymnastics(seed) {
+    const rnd = rng((seed ^ 0x67796d21) >>> 0), ri = (a, b) => a + Math.floor(rnd() * (b - a + 1));
+    const m = new Uint8Array(W * H), L = { map: 'gymnastics', labels: [] };
+    addRect(m, 0, FLOOR, W, PIT - FLOOR, T.CONCRETE);
+    addStands(m, L, ri, 4, 6);
+    const parts = [
+      { k: 'floor', w: ri(300, 380) }, { k: 'bars', w: 150 }, { k: 'beam', w: ri(200, 240) },
+      { k: 'vault', w: ri(320, 370) }, { k: 'pommel', w: 130 }, { k: 'podium', w: 170 }, { k: 'foam', w: ri(110, 140) }
+    ];
+    for (let i = parts.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); const t = parts[i]; parts[i] = parts[j]; parts[j] = t; }
+    const used = parts.reduce((a, p) => a + p.w, 0), room = (L.standR - L.standL - 80) - used;
+    let x = L.standL + 40 + Math.floor(rnd() * Math.max(1, room / 8));
+    let left = room - (x - L.standL - 40);
+    parts.forEach((p, i) => {
+      const w = p.w;
+      if (p.k === 'floor') {                       // spring floor
+        addRect(m, x, FLOOR - 8, w, 8, T.MAT); L.labels.push([x + w / 2, 0, 'FLOOR']);
+      } else if (p.k === 'bars') {                 // uneven bars: low + high bar on posts
+        addRect(m, x + 6, FLOOR - 150, 4, 150, T.STEEL); addRect(m, x + 68, FLOOR - 150, 4, 150, T.STEEL);
+        addRect(m, x + 6, FLOOR - 152, 66, 4, T.STEEL);
+        addRect(m, x + 80, FLOOR - 235, 4, 235, T.STEEL); addRect(m, x + 142, FLOOR - 235, 4, 235, T.STEEL);
+        addRect(m, x + 80, FLOOR - 237, 66, 4, T.STEEL);
+        L.labels.push([x + w / 2, 0, 'BARS']);
+      } else if (p.k === 'beam') {                 // balance beam
+        addRect(m, x + 20, FLOOR - 95, w - 40, 8, T.BEAM);
+        addRect(m, x + 40, FLOOR - 87, 6, 87, T.STEEL); addRect(m, x + w - 46, FLOOR - 87, 6, 87, T.STEEL);
+        addRect(m, x + 28, FLOOR - 4, 30, 4, T.STEEL); addRect(m, x + w - 58, FLOOR - 4, 30, 4, T.STEEL);
+        L.labels.push([x + w / 2, 0, 'BEAM']);
+      } else if (p.k === 'vault') {                // runway, springboard, table
+        addRect(m, x, FLOOR - 3, w - 70, 3, T.MAT);
+        for (let i = 0; i < 30; i++) addRect(m, x + w - 100 + i, FLOOR - 3 - Math.round(i / 3), 1, 3 + Math.round(i / 3), T.DECK);
+        addRect(m, x + w - 38, FLOOR - 80, 10, 80, T.STEEL);
+        addRect(m, x + w - 58, FLOOR - 94, 50, 14, T.MAT);
+        L.labels.push([x + w / 2, 0, 'VAULT']);
+      } else if (p.k === 'pommel') {               // pommel horse
+        addRect(m, x + 25, FLOOR - 62, 80, 22, T.MAT);
+        addRect(m, x + 35, FLOOR - 40, 6, 40, T.STEEL); addRect(m, x + 89, FLOOR - 40, 6, 40, T.STEEL);
+        addRect(m, x + 48, FLOOR - 70, 4, 8, T.STEEL); addRect(m, x + 78, FLOOR - 70, 4, 8, T.STEEL);
+        L.labels.push([x + w / 2, 0, 'POMMEL']);
+      } else if (p.k === 'podium') {               // 2 - 1 - 3
+        addRect(m, x, FLOOR - 40, 55, 40, T.DECK); addRect(m, x + 57, FLOOR - 62, 56, 62, T.DECK);
+        addRect(m, x + 115, FLOOR - 28, 55, 28, T.DECK);
+        L.labels.push([x + w / 2, 0, 'PODIUM']);
+      } else if (p.k === 'foam') {                 // foam pit (the knockout pit) with padded lips
+        L.pitX = x + 8; L.pitW = w - 16;
+        clearRect(m, L.pitX, FLOOR, L.pitW, H - FLOOR);
+        addRect(m, x, FLOOR - 14, 8, 14, T.MAT); addRect(m, x + w - 8, FLOOR - 14, 8, 14, T.MAT);
+      }
+      const gap = i < parts.length - 1 ? Math.floor(rnd() * Math.max(1, left / (parts.length - 1 - i)) * 1.6) : 0;
+      const g = Math.min(Math.max(0, left), gap);
+      left -= g; x += w + 20 + g;
+    });
+    addBoard(m, L);
+    clearRect(m, 0, PIT, W, H - PIT);
+    L.mirror = rnd() < 0.5;
+    if (L.mirror) mirrorArena(m, L);
+    return { m, layout: L };
+  }
+  function genMap(seed, map) {
+    if (map === 'monster_jam') return genMonsterJam(seed);
+    if (map === 'gymnastics') return genGymnastics(seed);
+    const g = genArena(seed); g.layout.map = 'loadin'; return g;
+  }
+
   // ---------- Worms ----------
   function bodyHits(m, x, y) {
     const xr = Math.round(x), yr = Math.round(y);
@@ -193,7 +354,7 @@
     for (let x = 24; x < W - 24; x += 6) {
       for (let y = 40; y < PIT - 2; y++) {
         const t = m[y * W + x];
-        if (t && !m[(y - 1) * W + x] && t !== T.STEEL && t !== T.LED && t !== T.SPEAKER) {
+        if (t && !m[(y - 1) * W + x] && t !== T.STEEL && t !== T.LED && t !== T.SPEAKER && t !== T.BOARD) {
           const wy = y - R - 1;
           if (!bodyHits(m, x, wy) && !bodyHits(m, x, wy - 12)) spots.push([x, wy]);
         }
@@ -214,8 +375,8 @@
     });
   }
 
-  function newState(seed, roster) {
-    const g = genArena(seed);
+  function newState(seed, roster, map) {
+    const g = genMap(seed, map);
     return { seed, m: g.m, layout: g.layout, worms: initWorms(seed, g.m, roster), proj: [], fx: [], ops: [], wind: 0, dirty: true, dirtyR: null };
   }
 
@@ -316,27 +477,34 @@
   }
 
   // ---------- Turn controls (shared by live play and replay) ----------
-  // Input code bits: 1 left, 2 right, 4 jump, 8 backflip, 16 reel in, 32 reel out
+  // Input code bits: 1 left, 2 right, 4 jump, 8 backflip, 16 reel in, 32 reel out,
+  //                  64 aim faces left, 128 aim faces right (aiming turns the worm; saved so replays match)
   function startCtl(w) {
     const c = { fuel: MAX_FUEL, tapes: TAPES_PER_TURN, built: false, taped: !!(w && w.taped) };
     if (c.taped) { c.fuel = 0; c.tapes = 0; }
     if (w) w.taped = false;
     return c;
   }
+  function aimFace(w, code) {
+    if (!w || !w.alive || w.rope) return;
+    if (code & 64) w.face = -1; else if (code & 128) w.face = 1;
+  }
   function controlTick(st, w, code, ctl) {
     tickWorms(st);
     if (!w || !w.alive) return;
     if (w.rope) { ropeStep(st, w, code); return; }
-    if (w.air || ctl.taped) return;
-    if (code & 12) {
-      if (ctl.fuel >= JUMP_COST) {
-        ctl.fuel -= JUMP_COST; w.air = true;
-        if (code & 8) { w.vx = -w.face * 1.2; w.vy = -5.6; } else { w.vx = w.face * 2.5; w.vy = -4.5; }
+    if (!w.air && !ctl.taped) {
+      if (code & 12) {
+        if (ctl.fuel >= JUMP_COST) {
+          ctl.fuel -= JUMP_COST; w.air = true;
+          if (code & 8) { w.vx = -w.face * 1.2; w.vy = -5.6; } else { w.vx = w.face * 2.5; w.vy = -4.5; }
+        }
+      } else {
+        const d = (code & 2 ? 1 : 0) - (code & 1 ? 1 : 0);
+        if (d && ctl.fuel > 0 && walkStep(st, w, d)) ctl.fuel--;
       }
-      return;
     }
-    const d = (code & 2 ? 1 : 0) - (code & 1 ? 1 : 0);
-    if (d && ctl.fuel > 0 && walkStep(st, w, d)) ctl.fuel--;
+    aimFace(w, code);   // after moving, same as the aiming overlay used to do each frame
   }
   // Events: ['b',x,y] road case, ['t',angle] shoot tape, ['x'] release tape
   function applyEvent(st, w, ev, ctl) {
@@ -521,9 +689,9 @@
         else {
           const tok = acts[this.ai];
           if (this.left === null) this.left = tok[0];
-          const code = tok[1];
-          const idle = settledAll(st) && (!me || !me.alive || code === 0 || this.ctl.taped || this.ctl.fuel <= 0 && !(code & 12));
-          if (idle && !(code & 12)) this.left = 0;   // nothing would change: fast-forward
+          const code = tok[1], mv = code & 63;   // movement bits (aim-facing bits only turn the worm)
+          const idle = settledAll(st) && (!me || !me.alive || mv === 0 || this.ctl.taped || this.ctl.fuel <= 0 && !(mv & 12));
+          if (idle && !(mv & 12)) { aimFace(me, code); this.left = 0; }   // nothing would move: fast-forward
           else { controlTick(st, me, code, this.ctl); tickFx(st); this.left--; }
           if (this.left <= 0) { this.ai++; this.left = null; }
           return false;
@@ -566,8 +734,8 @@
 
   const api = {
     W, H, PIT, FLOOR, R, G, T, MAX_FUEL, JUMP_COST, TAPES_PER_TURN, TAPE_LEN, CASE_W, CASE_H, BUILD_RANGE,
-    TEAM_COLORS, TEAM_NAMES, WEAPONS,
-    rng, genArena, applyOp, newState, windFor, walkStep, tickWorms, tickProj, tickFx,
+    TEAM_COLORS, TEAM_NAMES, WEAPONS, MAPS,
+    rng, genArena, genMap, applyOp, newState, windFor, walkStep, tickWorms, tickProj, tickFx,
     startCtl, controlTick, applyEvent, tapeCast, settledAll,
     TurnRunner, placeCase, validCase, caseRect, ammoLeft, grounded, bodyHits
   };

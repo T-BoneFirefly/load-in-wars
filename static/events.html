@@ -227,14 +227,34 @@ var SERVER = '';
     var a = audio(); if (!a) return;
     try {
       if (a.state === 'suspended') a.resume();
-      [[784, 0], [1175, 0.16]].forEach(function (n) {
-        var t = a.currentTime + 0.02 + n[1], o = a.createOscillator(), g = a.createGain();
-        o.type = 'sine'; o.frequency.value = n[0];
-        g.gain.setValueAtTime(0.0001, t);
-        g.gain.exponentialRampToValueAtTime(Math.max(0.0002, CHIME * 0.5), t + 0.02);
-        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.45);
-        o.connect(g); g.connect(a.destination); o.start(t); o.stop(t + 0.5);
+      // "Unlock" fanfare: quick G-C-E rise into a ringing C major chord. Half bell tone, half 8-bit square.
+      if (!S.chimeWave) {
+        var n = 16, re = new Float32Array(n), im = new Float32Array(n);
+        im[1] = 0.55; im[2] = 0.275; im[3] = 0.1375;                                // bell partials
+        for (var k = 1; k < n; k += 2) im[k] += 0.45 * 1.1 * 4 / (Math.PI * k);   // square partials
+        S.chimeWave = a.createPeriodicWave(re, im);
+      }
+      var out = a.createGain(); out.gain.value = CHIME * 0.32; out.connect(a.destination);
+      [[0.05, 0.22], [0.10, 0.12], [0.15, 0.06]].forEach(function (e) {            // short room echo
+        var d = a.createDelay(0.3), g = a.createGain(); d.delayTime.value = e[0]; g.gain.value = e[1];
+        out.connect(d); d.connect(g); g.connect(a.destination);
       });
+      var t0 = a.currentTime + 0.02;
+      function note(freq, at, dur, amp, decay, vib) {
+        var t = t0 + at, o = a.createOscillator(), g = a.createGain();
+        o.setPeriodicWave(S.chimeWave); o.frequency.value = freq;
+        if (vib) {                                                                  // slight shimmer on the held chord
+          var lfo = a.createOscillator(), lg = a.createGain();
+          lfo.frequency.value = 6; lg.gain.setValueAtTime(0, t); lg.gain.linearRampToValueAtTime(freq * vib, t + 0.15);
+          lfo.connect(lg); lg.connect(o.frequency); lfo.start(t); lfo.stop(t + dur);
+        }
+        g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(amp, t + 0.006);
+        g.gain.setTargetAtTime(0, t + 0.006, decay); g.gain.setValueAtTime(g.gain.value, t + dur - 0.02);
+        g.gain.linearRampToValueAtTime(0, t + dur);
+        o.connect(g); g.connect(out); o.start(t); o.stop(t + dur + 0.01);
+      }
+      [392.0, 523.25, 659.25].forEach(function (f, i) { note(f, i * 0.08, 0.14, 0.30, 0.09, 0); });   // G4 C5 E5
+      [[1046.5, 0.36], [783.99, 0.24], [659.25, 0.20]].forEach(function (c) { note(c[0], 0.24, 0.76, c[1], 0.32, 0.004); });  // C6 chord
       S.chimes = (S.chimes || 0) + 1;
     } catch (e) {}
   }

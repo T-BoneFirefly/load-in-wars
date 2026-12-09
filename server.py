@@ -30,6 +30,8 @@ STATIC = os.path.join(HERE, "static")
 TEAM_NAMES = ["Red", "Blue", "Green", "Gold", "Purple", "Orange", "Teal", "Pink"]
 MAX_PLAYERS = 8
 GAME_VERSION = 3  # bump when the turn format changes
+# Arenas: key -> (display name, map_unlocks name or None = always available)
+ARENAS = {"loadin": ("Load-In", None), "monster_jam": ("Monster Jam", "Monster Jam"), "gymnastics": ("Gymnastics", "Gymnastics")}
 LOCK = threading.Lock()
 
 
@@ -105,6 +107,18 @@ def init_db():
                 c.execute("UPDATE matches SET status='over', winner=-1, current=NULL WHERE id=?", (m["id"],))
 
 
+def arena_list(c, me):
+    """Every arena with its unlock status. Admins can use locked arenas for testing."""
+    admin = progression.is_admin(me)
+    out = []
+    for key, (name, unlock) in ARENAS.items():
+        unlocked = True
+        if unlock:
+            r = c.execute("SELECT unlocked FROM map_unlocks WHERE map_name=?", (unlock,)).fetchone()
+            unlocked = bool(r and r[0])
+        out.append({"key": key, "name": name, "unlocked": unlocked, "available": unlocked or admin,
+                    "admin_only": (not unlocked) and admin})
+    return out
 def hash_pin(salt, pin):
     return hashlib.sha256((salt + ":" + pin).encode()).hexdigest()
 
@@ -333,6 +347,8 @@ class Handler(BaseHTTPRequestHandler):
             r = self.me(c)
             return {"id": r["id"], "name": r["name"]}
 
+        if method == "GET" and p0 == "maps":
+            return arena_list(c, self.me(c, required=False))
         if method == "GET" and p0 == "players":
             return [{"id": r["id"], "name": r["name"]} for r in c.execute("SELECT id,name FROM players ORDER BY name")]
 
@@ -350,7 +366,7 @@ class Handler(BaseHTTPRequestHandler):
             cfg = json.loads(m["config"])
             return {"id": m["id"], "name": m["name"], "seed": m["seed"],
                     "config": {"roster": cfg["roster"], "team_order": cfg["team_order"], "timeout_h": cfg["timeout_h"],
-                               "v": cfg.get("v", 1)},
+                               "v": cfg.get("v", 1), "map": cfg.get("map", "loadin")},
                     "status": m["status"], "winner": m["winner"], "current": m["current"],
                     "turn_started": m["turn_started"], "now": time.time(), "turns": load_turns(c, m["id"])}
 
@@ -363,13 +379,19 @@ class Handler(BaseHTTPRequestHandler):
                 cur = next((p for p in cfg["roster"] if p["id"] == m["current"]), None)
                 out.append({"id": m["id"], "name": m["name"], "status": m["status"], "winner": m["winner"],
                             "turns": n, "current": m["current"], "current_name": cur["name"] if cur else None,
-                            "turn_started": m["turn_started"], "timeout_h": cfg["timeout_h"],
+                            "turn_started": m["turn_started"], "timeout_h": cfg["timeout_h"], "map": cfg.get("map", "loadin"),
                             "roster": [{"id": p["id"], "name": p["name"], "team": p["team"]} for p in cfg["roster"]]})
             return out
 
         if p0 == "matches" and method == "POST":
-            self.me(c)
+            me = self.me(c)
             b = self.body()
+            arena = str(b.get("map") or "loadin")
+            pick = next((a for a in arena_list(c, me) if a["key"] == arena), None)
+            if not pick:
+                raise ApiError(400, "Unknown arena")
+            if not pick["available"]:
+                raise ApiError(403, f"The {pick['name']} arena is still locked")
             entries = b.get("roster") or []
             seen, roster = set(), []
             for e in entries:
@@ -382,7 +404,7 @@ class Handler(BaseHTTPRequestHandler):
                 seen.add(pid)
                 roster.append({"id": pid, "name": row["name"], "team": team})
             return create_match(c, str(b.get("name") or "Load-In").strip()[:40], roster,
-                                float(b.get("timeout_h") or 24), bool(b.get("balance", True)), self.host())
+                                float(b.get("timeout_h") or 24), bool(b.get("balance", True)), self.host(), arena)
 
         if p0 == "match" and len(parts) >= 2:
             mid = int(parts[1])
@@ -443,14 +465,15 @@ class Handler(BaseHTTPRequestHandler):
                 if not any(p["id"] == me["id"] for p in cfg["roster"]):
                     raise ApiError(403, "Only players in this match can start a rematch")
                 roster = [{"id": p["id"], "name": p["name"], "team": p["team"]} for p in cfg["roster"]]
-                return create_match(c, m["name"], roster, cfg["timeout_h"], cfg.get("balance", True), self.host())
+                return create_match(c, m["name"], roster, cfg["timeout_h"], cfg.get("balance", True), self.host(),
+                                    cfg.get("map", "loadin"))   # rematch keeps the same arena
 
         result = progression.handle(self, method, parts, c)
         if result is not None:
             return result
         raise ApiError(404, "Not found")
 
-def create_match(c, name, roster, timeout_h, balance, host):
+def create_match(c, name, roster, timeout_h, balance, host, arena="loadin"):
     if not (2 <= len(roster) <= MAX_PLAYERS):
         raise ApiError(400, f"Pick 2–{MAX_PLAYERS} players")
     teams = sorted({p["team"] for p in roster})
@@ -464,7 +487,8 @@ def create_match(c, name, roster, timeout_h, balance, host):
     seed = random.randint(1, 2**31 - 1)
     order = teams[:]
     random.Random(seed).shuffle(order)
-    cfg = {"roster": roster, "team_order": order, "timeout_h": timeout_h, "balance": balance, "v": GAME_VERSION}
+    cfg = {"roster": roster, "team_order": order, "timeout_h": timeout_h, "balance": balance, "v": GAME_VERSION,
+           "map": arena if arena in ARENAS else "loadin"}
     now = time.time()
     cur = c.execute("INSERT INTO matches(name,seed,config,status,winner,current,created,turn_started) "
                     "VALUES(?,?,?,?,?,?,?,?)", (name, seed, json.dumps(cfg), "active", None, None, now, now))
