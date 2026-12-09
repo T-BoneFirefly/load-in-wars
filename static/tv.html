@@ -15,7 +15,7 @@
     passes=3    full passes through Today's Events between break slides
     board=15    seconds for each Crew Credits slide
     look=45     seconds for the Look Ahead (split between its two weeks)
-    pow=0       leave Plays of the Week out of the break
+    pow=0       min. minutes between Plays of the Week (default 120; pow=0 = off)
     chime=0.35  check-off chime volume, 0 - 1 (0 = off). Some players block sound until the screen is tapped.
     hold=4      seconds to stay on the game after a replay ends
     page=10     seconds per Today's Events page (passed to events.html)
@@ -48,7 +48,11 @@ var SERVER = '';
   var PASSES = Math.max(1, +(qs.get('passes') || 3));
   var BOARD_S = Math.max(3, +(qs.get('board') || 15));
   var LOOK_S = Math.max(6, +(qs.get('look') || 45));
-  var USE_POW = qs.get('pow') !== '0';
+  var POW_MIN = qs.get('pow') != null ? Math.max(0, +qs.get('pow') || 0) : 120;   // minutes between Plays of the Week; 0 = off
+    var POW_KEY = 'lw_tv_last_pow';
+    function lastPow() { try { return +localStorage.getItem(POW_KEY) || 0; } catch (e) { return 0; } }
+    function markPow() { try { localStorage.setItem(POW_KEY, String(Date.now())); } catch (e) {} }
+    function powDue() { return POW_MIN > 0 && Date.now() - lastPow() >= POW_MIN * 60000; }
   var HOLD_MS = Math.max(1, +(qs.get('hold') || 4)) * 1000;
   var DEBUG = qs.get('debug') === '1';
   var WAIT_MS = 20000;         // after a move, how long to wait for the replay to start before giving up
@@ -60,7 +64,7 @@ var SERVER = '';
     { id: 'lb', url: '/leaders.html?embed=1&boards=all,week,goal&board=' + BOARD_S, max: (BOARD_S * 3 + 30) * 1000 },
     { id: 'look', url: '/lookahead.html?embed=1&dur=' + LOOK_S, max: (LOOK_S + 30) * 1000 }
   ];
-  if (USE_POW) SEGMENTS.push({ id: 'pow', url: '/pow.html?embed=1', max: 5 * 60000 });
+  var POW_SEG = { id: 'pow', url: '/pow.html?embed=1', max: 5 * 60000 };   // added to a break only when due (see powDue)
   $('ev').src = server + '/events.html?x=1' + (qs.get('page') ? '&page=' + encodeURIComponent(qs.get('page')) : '') +
                 (qs.get('chime') != null ? '&chime=' + encodeURIComponent(qs.get('chime')) : '') +
                 (DEBUG ? '&debug=1' : '') + sq;
@@ -81,12 +85,12 @@ var SERVER = '';
     var prev = mode; mode = m;
     if (m !== prev) note(prev + ' -> ' + m + (why ? ' (' + why + ')' : ''));
     $('obs').classList.toggle('off', m !== 'game');
-    SEGMENTS.forEach(function (s) { $(s.id).classList.toggle('off', !(m === 'break' && visible === s.id)); });
+    SEGMENTS.concat([POW_SEG]).forEach(function (s) { $(s.id).classList.toggle('off', !(m === 'break' && visible === s.id)); });
   }
   // ---------------- break slides ----------------
   function startBreak() {
     passes = 0;
-    brk = { queue: SEGMENTS.slice(), cur: null, shown: false, timer: null, hold: null };
+    brk = { queue: SEGMENTS.slice().concat(powDue() ? [POW_SEG] : []), cur: null, shown: false, timer: null, hold: null };
     note('break slides starting');
     nextSegment();
   }
@@ -151,6 +155,7 @@ var SERVER = '';
     if (!seg) return;
     if (d.state === 'ready') {
       brk.shown = true;
+      if (seg.id === 'pow') markPow();   // start the 2-hour clock once it is actually on screen
       clearTimeout(brk.timer);
       brk.timer = setTimeout(function () { finishSegment(seg, 'time limit'); }, seg.max);
       var held = brk.hold; brk.hold = null;
