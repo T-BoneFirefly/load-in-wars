@@ -9,9 +9,11 @@
    1) Point the display at the Pi directly:   http://<pi-ip>:8090/events.html
    2) Or upload this file as an HTML app and set SERVER below (or ?server=http://<pi-ip>:8090).
   Optional URL params:
-    page=10    seconds each detail page stays up
-    debug=1    show rotation/refresh status in the corner
+    page=10     seconds each detail page stays up
+    chime=0.35  check-off chime volume, 0 - 1 (0 = off)
+    debug=1     show rotation/refresh status in the corner
   Colors: hockey = blue, Sparkman = green, concert = yellow, everything else = purple.
+  Events whose title has a same-day end time that passed 30+ minutes ago collapse into "✓ N earlier events".
   Long descriptions continue on extra "Event Details (2/3)" pages instead of being cut off.
   Inside tv.html: reports each complete pass through today's events, and starts over from the
   first event when tv.html asks it to.
@@ -35,14 +37,17 @@
          font-size:64px; letter-spacing:1px; text-transform:uppercase; white-space:nowrap; overflow:hidden; padding:0 24px; box-sizing:border-box; }
   #tabL { left:29px; width:591px; }
   #tabR { left:958px; width:674px; height:94px; }
-  /* ---------- left: event list ---------- */
+  /* ---------- left: event list (summary line + 8 rows of 92px fit the 844px above the dots) ---------- */
   #list { position:absolute; left:29px; top:124px; width:591px; height:914px; border-radius:44px; overflow:hidden;
           background: var(--grain), linear-gradient(180deg, #3aa2e0, #2f8fcc); display:flex; flex-direction:column;
           box-shadow: 0 14px 40px rgba(0,0,0,.45), inset 0 2px 0 rgba(255,255,255,.18); }
-  #rows { flex:1; }
+  #rows { flex:1; min-height:0; overflow:hidden; }
+  .pastSummary { height:46px; margin-bottom:6px; display:flex; align-items:center; justify-content:center;
+                 font-size:26px; font-weight:700; color:#e6f4ff; background:rgba(8,20,40,.45);
+                 box-shadow: inset 0 -3px 0 rgba(0,0,0,.25); }
   .row { --base:#2c1466; --fg:#7a5bc4;                       /* default = purple */
-         height:134px; margin-bottom:7px; display:flex; flex-direction:column; align-items:center;
-         justify-content:center; padding:0 22px; box-sizing:border-box; flex:none; position:relative;
+         height:92px; margin-bottom:6px; display:flex; flex-direction:row; align-items:center; justify-content:space-between;
+         gap:14px; padding:0 22px; box-sizing:border-box; position:relative;
          background: var(--grain), var(--sheen), var(--base); color:var(--fg);
          box-shadow: inset 0 2px 0 rgba(255,255,255,.10), inset 0 -4px 0 rgba(0,0,0,.28); }
   .row.on        { --base:#7b3fe4; --fg:#fff; }
@@ -54,15 +59,20 @@
   .row.concert.on  { --base:#f5c400; --fg:#1a1500; }
   /* white stroke on the selected event (drawn inside the cell so nothing shifts) */
   .row.on { box-shadow: inset 0 0 0 5px #fff, inset 0 0 26px rgba(255,255,255,.35), inset 0 -4px 0 rgba(0,0,0,.2); z-index:1; }
-  .row .nm { font-size:54px; font-weight:600; line-height:1.05; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:100%;
-             text-shadow:0 2px 3px rgba(0,0,0,.25); }
-  .row .tm { font-size:32px; margin-top:4px; white-space:nowrap; }
+  /* names wrap to a second line instead of being cut off; the font shrinks if two lines still aren't enough */
+  .row .nm { font-size:32px; font-weight:600; line-height:1.12; max-height:2.24em; overflow:hidden; overflow-wrap:anywhere;
+             flex:1; min-width:0; text-align:left; text-shadow:0 2px 3px rgba(0,0,0,.25); }
+  .row .tm { font-size:24px; flex:none; white-space:nowrap; }
   #listDots { height:70px; flex:none; display:flex; align-items:center; justify-content:center; }
   /* ---------- right: details ---------- */
   #detail { position:absolute; left:661px; top:124px; width:1215px; height:912px; border-radius:44px; overflow:hidden;
             background: var(--grain), linear-gradient(180deg, #339cda 0%, #2b8cc9 100%);
             box-shadow:0 0 0 4px #0b1428, 0 14px 40px rgba(0,0,0,.45), inset 0 8px 24px rgba(0,0,0,.12);
             display:flex; flex-direction:column; }
+  /* event-type outline (class set from code, so it works on older signage browsers) */
+  #detail.hockey   { box-shadow:0 0 0 6px #0c6de9, 0 0 28px rgba(12,109,233,.55), 0 14px 40px rgba(0,0,0,.45), inset 0 8px 24px rgba(0,0,0,.12); }
+  #detail.concert  { box-shadow:0 0 0 6px #f5c400, 0 0 28px rgba(245,196,0,.5), 0 14px 40px rgba(0,0,0,.45), inset 0 8px 24px rgba(0,0,0,.12); }
+  #detail.sparkman { box-shadow:0 0 0 6px #1fb04c, 0 0 28px rgba(31,176,76,.5), 0 14px 40px rgba(0,0,0,.45), inset 0 8px 24px rgba(0,0,0,.12); }
   #dHead { --base:#7b3fe4; --fg:#fff;                           /* matches the selected event's color */
            height:150px; flex:none; background: var(--grain), var(--sheen), var(--base); color:var(--fg);
            box-shadow: inset 0 2px 0 rgba(255,255,255,.18), inset 0 -4px 0 rgba(0,0,0,.25);
@@ -74,20 +84,21 @@
   #dName { font-size:64px; font-weight:700; text-transform:uppercase; line-height:1.05; white-space:nowrap; overflow:hidden;
            text-overflow:ellipsis; max-width:100%; text-shadow:0 2px 4px rgba(0,0,0,.25); }
   #dHead.concert #dName { text-shadow:none; }
-  #dTime { font-size:46px; margin-top:4px; white-space:nowrap; }
+  #dTime { font-size:40px; line-height:1.15; margin-top:6px; white-space:nowrap; overflow:hidden; max-width:100%; }
+  #dTime b { font-weight:700; }
   #dBody { flex:1; padding:26px 34px 0; color:#10141c; overflow:hidden; box-sizing:border-box; position:relative; }
   .sec { font-size:50px; font-weight:600; text-transform:uppercase; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-bottom:6px; }
   .sec span { font-weight:400; text-transform:none; }
-  .em { font-size:39px; margin-bottom:4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   /* no line limit: anything that doesn't fit continues on the next Event Details page */
   .desc { font-size:37px; line-height:1.45; white-space:pre-line; overflow-wrap:anywhere; }
-  /* checklist items: long names wrap, continuation lines indent past the checkbox */
-  .it { display:flex; align-items:flex-start; font-size:37px; line-height:48px; padding:4px 8px; margin:0 -8px; border-radius:10px; }
+  /* checklist items: long names wrap; who/when sits on the same line as the item */
+  .it { display:flex; align-items:flex-start; font-size:35px; line-height:46px; padding:3px 8px; margin:0 -8px; border-radius:10px; }
   .it .tx { flex:1; min-width:0; overflow-wrap:anywhere; }
+  .it.done .tx { color:#24425f; }
+  .who { font-size:25px; font-weight:600; color:#173a5c; margin-left:12px; white-space:nowrap; }
   .box { flex:none; width:28px; height:28px; border:3px solid #10141c; border-radius:4px; box-sizing:border-box;
-         margin:10px 14px 0 0; text-align:center; font-size:22px; line-height:22px; font-weight:700; }
+         margin:9px 14px 0 0; text-align:center; font-size:22px; line-height:22px; font-weight:700; }
   .it.done .box { background:#dfe8f4; border-color:#7d8fa8; color:#1f7a3a; }
-  .sub { font-size:28px; line-height:36px; padding:0 0 5px 50px; overflow-wrap:anywhere; }
   .none { font-size:44px; margin-top:10px; }
   #detDots { height:86px; flex:none; display:flex; align-items:center; justify-content:center; }
   #measure { position:absolute; left:-9999px; top:0; width:1147px; visibility:hidden; }
@@ -101,12 +112,14 @@
   #drop.show { transform:translateY(0); }
   #drop .k { font-size:30px; font-weight:700; letter-spacing:4px; opacity:.85; }
   #drop .m { font-size:44px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #drop .cc { font-size:34px; font-weight:700; color:#d9ffe4; }
+  #drop .cc:empty { display:none; }
   .it.flash { animation:flash 2.4s ease; }
   @keyframes flash { 0%{background:rgba(46,204,113,0)} 15%{background:rgba(46,204,113,.75)} 100%{background:rgba(46,204,113,0)} }
   .it.pop .box { animation:pop .7s ease; }
   @keyframes pop { 0%{transform:scale(1)} 45%{transform:scale(1.7); background:#2ecc71; border-color:#1f7a3a; color:#fff} 100%{transform:scale(1)} }
-  .sub.fadein { animation:fadein .9s ease both; }
-  @keyframes fadein { from{opacity:0; transform:translateY(-8px)} to{opacity:1; transform:none} }
+  .who.fadein { animation:fadein .9s ease both; }
+  @keyframes fadein { from{opacity:0} to{opacity:1} }
   #dbg { position:absolute; z-index:30; right:10px; bottom:4px; font:20px monospace; color:#9fe; background:rgba(0,0,0,.6); padding:2px 8px; display:none; }
 </style>
 </head>
@@ -121,7 +134,7 @@
     <div id="detDots"></div>
   </div>
   <div id="measure"></div>
-  <div id="drop"><div class="k">✓ TASK COMPLETED</div><div class="m" id="dropMsg"></div></div>
+  <div id="drop"><div class="k">✓ TASK COMPLETED</div><div class="m" id="dropMsg"></div><div class="cc" id="dropCC"></div></div>
   <div id="dbg"></div>
 </div>
 <script>
@@ -134,10 +147,13 @@ var SERVER = '';
   var server = (qs.get('server') || SERVER || (location.protocol.indexOf('http') === 0 ? location.origin : '')).replace(/\/+$/, '');
   var PAGE_MS = Math.max(1, +(qs.get('page') || 10)) * 1000;
   var DEBUG = qs.get('debug') === '1';
-  var ROWS = 6;                  // events per list page
+  var ROWS = 8;                  // events per list page
   var ANIM_MS = 10000;           // how long a task-completed moment holds the screen
   var IDLE_PASS_MS = 60000;      // with no events today, one "pass" = this long
-  var SAVE_KEY = 'loadin_events_state_v1';
+  var PAST_GRACE_MIN = 30;       // an event collapses this many minutes after its end time
+  var CHIME_QUIET_MS = 30000;    // a new run of check-offs chimes only after this much quiet
+  var CHIME = (function () { var v = parseFloat(qs.get('chime')); return isFinite(v) ? Math.max(0, Math.min(1, v)) : 0.35; })();
+  var SAVE_KEY = 'loadin_events_state_v2';
   var $ = function (s) { return document.querySelector(s); };
   // Tomorrow font: use it if the display already has it installed, otherwise load the copy on the Pi.
   (function () {
@@ -149,9 +165,10 @@ var SERVER = '';
     });
     var st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
   })();
-  var S = { events: [], ev: 0, pages: [], pg: 0, err: '', anim: null, queue: [], known: null,
+  // S.all = every event today; S.events = the ones shown and rotated (past events removed)
+  var S = { all: [], events: [], ev: 0, pages: [], pg: 0, err: '', anim: null, queue: [], known: null,
             lastFlip: Date.now(), loads: 0, kept: 0, lastLoad: '', resumed: false, started: Date.now(),
-            passes: 0, restartAfterAnim: false };
+            passes: 0, restartAfterAnim: false, lastDetect: 0, chimeIds: {}, lastFilter: 0 };
   function fit() {
     var s = Math.min(window.innerWidth / 1920, window.innerHeight / 1080), tv = $('#tv');
     tv.style.transform = 'scale(' + s + ')';
@@ -160,11 +177,15 @@ var SERVER = '';
   }
   window.addEventListener('resize', fit); fit();
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
-  function clock(ts) { return new Date(ts * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).toLowerCase(); }
+  function clock(ts) { return new Date(ts * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).toLowerCase().replace(/\s/g, ''); }
   function today() { var d = new Date(); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); }
-  function shrink(el, max, min) {
+  function shrink(el, max, min) {          // single-line text: shrink until it fits the width
     var size = max; el.style.fontSize = size + 'px';
     while (el.scrollWidth > el.clientWidth && size > min) { size -= 2; el.style.fontSize = size + 'px'; }
+  }
+  function shrinkTall(el, max, min) {      // wrapped text: shrink until it fits its two-line height
+    var size = max; el.style.fontSize = size + 'px';
+    while (el.scrollHeight > el.clientHeight + 1 && size > min) { size -= 2; el.style.fontSize = size + 'px'; }
   }
   function dots(n, on) {
     if (n <= 1) return '';
@@ -174,9 +195,48 @@ var SERVER = '';
   function debug() {
     if (!DEBUG) return;
     var el = $('#dbg'); el.style.display = 'block';
-    el.textContent = 'event ' + (S.ev + 1) + '/' + S.events.length + ' · page ' + (S.pg + 1) + '/' + S.pages.length +
-                     ' · passes ' + S.passes + ' · loads ' + S.loads + ' · kept-old ' + S.kept + ' · ' + S.lastLoad +
-                     (S.resumed ? ' · resumed' : '') + ' · up ' + Math.round((Date.now() - S.started) / 1000) + 's';
+    el.textContent = 'event ' + (S.ev + 1) + '/' + S.events.length + ' (' + (S.all.length - S.events.length) + ' past) · page ' +
+                     (S.pg + 1) + '/' + S.pages.length + ' · passes ' + S.passes + ' · loads ' + S.loads + ' · kept-old ' + S.kept +
+                     ' · ' + S.lastLoad + (S.resumed ? ' · resumed' : '') + ' · up ' + Math.round((Date.now() - S.started) / 1000) + 's';
+  }
+  // ---- past events: only when the title has a full same-day range whose end passed 30+ minutes ago ----
+  function toMin(h, m, ap) { return (+h % 12) * 60 + (+m) + (ap.toLowerCase() === 'pm' ? 720 : 0); }
+  function hasEnded(e) {
+    var m = String(e.range || '').match(/^\s*(\d{1,2}):(\d{2})\s*(am|pm)\s*-\s*(\d{1,2}):(\d{2})\s*(am|pm)\s*$/i);
+    if (!m) return false;                          // no end time: never collapse
+    var start = toMin(m[1], m[2], m[3]), end = toMin(m[4], m[5], m[6]);
+    if (end <= start) return false;                // overnight or odd range: never collapse
+    var now = new Date();
+    return now.getHours() * 60 + now.getMinutes() >= end + PAST_GRACE_MIN;
+  }
+  function visible(all) {
+    var v = all.filter(function (e) { return !hasEnded(e); });
+    return v.length ? v : all;                     // if everything is over, keep showing the day
+  }
+  // ---- chime (generated in code, no sound file). Signage browsers may block sound until the screen is tapped. ----
+  var actx = null;
+  function audio() {
+    if (!actx) { var AC = window.AudioContext || window.webkitAudioContext; if (AC) { try { actx = new AC(); } catch (e) {} } }
+    return actx;
+  }
+  ['pointerdown', 'keydown', 'touchstart'].forEach(function (t) {
+    window.addEventListener(t, function () { var a = audio(); if (a && a.state === 'suspended') a.resume(); }, { passive: true });
+  });
+  function playChime() {
+    if (!CHIME) return;
+    var a = audio(); if (!a) return;
+    try {
+      if (a.state === 'suspended') a.resume();
+      [[784, 0], [1175, 0.16]].forEach(function (n) {
+        var t = a.currentTime + 0.02 + n[1], o = a.createOscillator(), g = a.createGain();
+        o.type = 'sine'; o.frequency.value = n[0];
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(Math.max(0.0002, CHIME * 0.5), t + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.45);
+        o.connect(g); g.connect(a.destination); o.start(t); o.stop(t + 0.5);
+      });
+      S.chimes = (S.chimes || 0) + 1;
+    } catch (e) {}
   }
   // ---- tell tv.html when a complete pass through today's events has finished ----
   function passDone() {
@@ -186,7 +246,7 @@ var SERVER = '';
   // ---- remember position + data so a page reload continues instead of starting over ----
   function save() {
     try {
-      localStorage.setItem(SAVE_KEY, JSON.stringify({ day: today(), at: Date.now(), events: S.events,
+      localStorage.setItem(SAVE_KEY, JSON.stringify({ day: today(), at: Date.now(), events: S.all,
         evId: S.events[S.ev] && S.events[S.ev].id, key: pageKey(S.pages[S.pg]) }));
     } catch (e) {}
   }
@@ -194,9 +254,9 @@ var SERVER = '';
     try {
       var d = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null');
       if (!d || d.day !== today() || !Array.isArray(d.events) || !d.events.length) return false;
-      S.events = d.events;
+      S.all = d.events; S.events = visible(S.all);
       S.known = {};
-      S.events.forEach(function (e) { e.checklists.forEach(function (c) { c.items.forEach(function (i) { S.known[i.id] = i.done; }); }); });
+      S.all.forEach(function (e) { e.checklists.forEach(function (c) { c.items.forEach(function (i) { S.known[i.id] = i.done; }); }); });
       var idx = S.events.findIndex(function (e) { return e.id === d.evId; });
       S.ev = idx >= 0 ? idx : 0;
       S.pages = buildPages(S.events[S.ev]);
@@ -207,24 +267,24 @@ var SERVER = '';
     } catch (e) { return false; }
   }
   // ---- checklist item markup ----
-  function subHtml(it) {
+  function whoHtml(it, cls) {
     if (!(it.by || it.at)) return '';
-    return '<div class="sub">- Completed' + (it.by ? ' by ' + esc(it.by) : '') + (it.at ? ' at ' + clock(it.at) : '') +
-           (it.crew ? ' (+' + it.crew + ' Crew Credit' + (it.crew === 1 ? '' : 's') + ')' : '') + '</div>';
+    return '<span class="who' + (cls ? ' ' + cls : '') + '">' + esc([it.by, it.at ? clock(it.at) : ''].filter(Boolean).join(' · ')) + '</span>';
   }
   function itemHtml(it, pending) {
     var done = it.done && !pending;
     return '<div class="it' + (done ? ' done' : '') + '" data-id="' + esc(it.id) + '"><span class="box">' + (done ? '✓' : '') +
-           '</span><span class="tx">' + esc(it.name) + '</span></div>' + (done ? subHtml(it) : '');
+           '</span><span class="tx">' + esc(it.name) + (done ? whoHtml(it) : '') + '</span></div>';
   }
+  // items still waiting for their own check-off moment stay unchecked until it plays
+  function isPending(id, pendingId) { return id === pendingId || S.queue.indexOf(id) >= 0; }
   function secHtml(cl, part, parts, pendingId) {
-    var done = cl.items.filter(function (i) { return i.done && i.id !== pendingId; }).length;
-    return '<div class="sec">' + esc(cl.name) + ' <span>(' + (parts > 1 ? part + '/' + parts : done + '/' + cl.items.length + ' done') + ')</span></div>';
+    var done = cl.items.filter(function (i) { return i.done && !isPending(i.id, pendingId); }).length;
+    return '<div class="sec">' + esc(cl.name) + ' <span>(' + done + '/' + cl.items.length + ' done' + (parts > 1 ? ' · ' + part + '/' + parts : '') + ')</span></div>';
   }
-  // ---- Event Details markup (page 1 has the Event Manager line; every page gets its share of the description) ----
+  // ---- Event Details markup (the Event Manager now lives in the header) ----
   function detailsHtml(ev, part, parts, text) {
     return '<div class="sec">Event Details' + (parts > 1 ? ' <span>(' + part + '/' + parts + ')</span>' : '') + '</div>' +
-           (part === 1 && ev.manager ? '<div class="em">Event Manager: ' + esc(ev.manager) + '</div>' : '') +
            (text ? '<div class="desc">' + esc(text) + '</div>' : '');
   }
   // Split the description across as many pages as it needs. Breaks go between paragraphs/bullets first,
@@ -250,24 +310,21 @@ var SERVER = '';
       if (!cur.length && !b.trim()) continue;                  // never start a page with a blank line
       if (tall(cur.concat([b]).join('\n')) <= avail) { cur.push(b); continue; }
       if (cur.length && fitsOnOwnPage(b)) { flush(); queue.unshift(b); continue; }   // short paragraph: keep it whole
-      // Paragraph taller than a page: fill the rest of this page with its first sentences.
-      var r = cut(b, cur.join('\n'));
-      if (!r[0]) { flush(); queue.unshift(b); continue; }     // not even one sentence fits here
+      var r = cut(b, cur.join('\n'));                          // tall paragraph: fill the rest of this page
+      if (!r[0]) { flush(); queue.unshift(b); continue; }
       cur.push(r[0]); flush();
       if (r[1]) queue.unshift(r[1]);
     }
     if (cur.length) flush();
-    pages = pages.filter(function (t) { return t.trim(); });
-    if (!pages.length) pages = [''];                          // manager only, no description
-    return pages;
+    return pages.filter(function (t) { return t.trim(); });
   }
-  // ---- detail pages: details pages, then each checklist split by measured height ----
+  // ---- detail pages: description pages, then each checklist split by measured height ----
   function buildPages(ev) {
     var pages = [];
     if (!ev) return [{ k: 'empty' }];
     var m = $('#measure'), body = $('#dBody');
     var avail = (body.clientHeight || 736) - 26 - 8;
-    if (ev.manager || ev.desc) {
+    if (ev.desc && String(ev.desc).trim()) {
       var parts = splitDesc(ev, avail);
       parts.forEach(function (text, i) { pages.push({ k: 'details', part: i + 1, parts: parts.length, text: text }); });
     }
@@ -289,7 +346,6 @@ var SERVER = '';
     if (!pages.length) pages.push({ k: 'none' });
     return pages;
   }
-  // Identifies a page so the rotation can stay on it when fresh data arrives.
   function pageKey(p) {
     if (!p) return '';
     if (p.k === 'check') return 'c' + p.ci + ':' + p.cl.name + ':' + p.part;
@@ -298,18 +354,22 @@ var SERVER = '';
   }
   function renderList() {
     var n = S.events.length, start = Math.floor(S.ev / ROWS) * ROWS, html = '';
+    var past = S.all.length - S.events.length;
+    if (past > 0) html += '<div class="pastSummary">✓ ' + past + ' earlier event' + (past === 1 ? '' : 's') + '</div>';
     for (var i = start; i < Math.min(n, start + ROWS); i++) {
       var e = S.events[i];
       html += '<div class="row' + (e.theme ? ' ' + e.theme : '') + (i === S.ev ? ' on' : '') + '"><div class="nm">' + esc(e.name) +
-              '</div><div class="tm">' + esc(e.range) + '</div></div>';
+              '</div><div class="tm">' + esc(String(e.range || '').split(/\s+-\s+/)[0]) + '</div></div>';
     }
     $('#rows').innerHTML = html;
-    document.querySelectorAll('.row .nm').forEach(function (el) { shrink(el, 54, 30); });
+    document.querySelectorAll('.row .nm').forEach(function (el) { shrinkTall(el, 32, 22); });
     $('#listDots').innerHTML = dots(Math.ceil(n / ROWS), Math.floor(S.ev / ROWS));
   }
   function renderDetail(pendingId) {
     var ev = S.events[S.ev], pg = S.pages[S.pg] || { k: 'empty' };
-    $('#dHead').className = (ev && ev.theme) || '';
+    var theme = (ev && ev.theme) || '';
+    $('#dHead').className = theme;
+    $('#detail').className = theme;
     if (!ev) {
       $('#dName').textContent = 'No events today';
       $('#dTime').textContent = S.err ? '' : new Date().toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
@@ -319,14 +379,15 @@ var SERVER = '';
       return;
     }
     $('#dName').textContent = ev.name;
-    $('#dTime').textContent = ev.range;
+    $('#dTime').innerHTML = esc(ev.range) + (ev.manager ? ' &nbsp;·&nbsp; <b>Event Manager:</b> ' + esc(ev.manager) : '');
     shrink($('#dName'), 64, 36);
+    shrink($('#dTime'), 40, 24);
     var b = '';
     if (pg.k === 'details') {
       b = detailsHtml(ev, pg.part || 1, pg.parts || 1, pg.text != null ? pg.text : ev.desc);
     } else if (pg.k === 'check') {
       b = secHtml(pg.cl, pg.part, pg.parts, pendingId);
-      pg.items.forEach(function (it) { b += itemHtml(it, it.id === pendingId); });
+      pg.items.forEach(function (it) { b += itemHtml(it, isPending(it.id, pendingId)); });
     } else {
       b = '<div class="sec">Event Details</div><div class="none">No details or checklists on this card yet.</div>';
     }
@@ -334,6 +395,22 @@ var SERVER = '';
     $('#detDots').innerHTML = dots(S.pages.length, S.pg);
   }
   function render(pendingId) { renderList(); renderDetail(pendingId); debug(); if (!S.anim) save(); }
+  // ---- switch to a new visible list (past events dropping off, or fresh data) while keeping the current page ----
+  function setVisible(list, oldIdx) {
+    var curId = S.events[S.ev] && S.events[S.ev].id, curKey = pageKey(S.pages[S.pg]);
+    S.events = list;
+    var idx = S.events.findIndex(function (e) { return e.id === curId; });
+    if (idx >= 0) {
+      S.ev = idx;
+      S.pages = buildPages(S.events[S.ev]);
+      var k = S.pages.findIndex(function (p) { return pageKey(p) === curKey; });
+      S.pg = k >= 0 ? k : Math.min(S.pg, S.pages.length - 1);
+    } else {
+      S.ev = S.events.length ? Math.min(oldIdx, S.events.length - 1) : 0;
+      S.pages = buildPages(S.events[S.ev]); S.pg = 0; S.lastFlip = Date.now();
+    }
+  }
+  function sameIds(a, b) { return a.length === b.length && a.every(function (e, i) { return e.id === b[i].id; }); }
   // ---- start over from the first event (tv.html asks for this after its break slides) ----
   function restartRotation() {
     if (S.anim) { S.restartAfterAnim = true; return; }
@@ -356,7 +433,7 @@ var SERVER = '';
   function playNext() {
     if (S.anim || !S.queue.length) return;
     var id = S.queue.shift(), f = findItem(id);
-    if (!f) return playNext();
+    if (!f) { delete S.chimeIds[id]; return playNext(); }   // item belongs to an event that's already over
     S.anim = { id: id, ret: { ev: S.events[S.ev] && S.events[S.ev].id, key: pageKey(S.pages[S.pg]) } };
     S.ev = f.ev;
     S.pages = buildPages(S.events[S.ev]);
@@ -364,7 +441,9 @@ var SERVER = '';
     render(id);                                        // shown unchecked first
     var ev = S.events[S.ev];
     $('#dropMsg').textContent = (f.item.by ? f.item.by + ' · ' : '') + f.item.name + ' · ' + ev.name;
+    $('#dropCC').textContent = f.item.crew ? '+' + f.item.crew + ' Crew Credit' + (f.item.crew === 1 ? '' : 's') : '';
     $('#drop').classList.add('show');
+    if (S.chimeIds[id]) { delete S.chimeIds[id]; playChime(); }   // only the first of a run of check-offs
     setTimeout(function () {                           // check it off
       var row = document.querySelector('.it[data-id="' + id.replace(/"/g, '') + '"]');
       if (!row) return;
@@ -372,8 +451,8 @@ var SERVER = '';
       row.querySelector('.box').textContent = '✓';
       var pg = S.pages[S.pg], sec = document.querySelector('#dBody .sec');
       if (pg && pg.k === 'check' && sec) sec.outerHTML = secHtml(pg.cl, pg.part, pg.parts);
-      var sub = subHtml(f.item);
-      if (sub) { row.insertAdjacentHTML('afterend', sub); row.nextElementSibling.classList.add('fadein'); }
+      var who = whoHtml(f.item, 'fadein');
+      if (who) row.querySelector('.tx').insertAdjacentHTML('beforeend', who);
     }, 1600);
     setTimeout(function () { $('#drop').classList.remove('show'); }, ANIM_MS - 1200);
     setTimeout(function () {
@@ -398,12 +477,12 @@ var SERVER = '';
     if (!res || !res.ok || !Array.isArray(res.events)) {
       // A failed refresh never clears the screen: keep showing the last good data.
       S.lastLoad = 'error: ' + ((res && res.error) || 'no data');
-      if (!S.events.length) { S.err = (res && res.error) || ''; render(); } else debug();
+      if (!S.all.length) { S.err = (res && res.error) || ''; render(); } else debug();
       return;
     }
     S.err = ''; S.lastLoad = 'ok';
     var fresh = res.events, prev = {};
-    S.events.forEach(function (e) { prev[e.id] = e; });
+    S.all.forEach(function (e) { prev[e.id] = e; });
     // If Trello hiccuped and an event came back thinner than before, keep its previous details.
     fresh = fresh.map(function (e) {
       var p = prev[e.id];
@@ -411,26 +490,19 @@ var SERVER = '';
       if (p && !e.manager && !e.desc && (p.manager || p.desc)) return Object.assign({}, e, { manager: p.manager, desc: p.desc });
       return e;
     });
-    var curId = S.events[S.ev] && S.events[S.ev].id, curKey = pageKey(S.pages[S.pg]), oldEv = S.ev;
-    // Spot items that just got checked (not on the first load).
-    var now = {};
+    // Spot items that just got checked (not on the first load). The first one after 30s of quiet gets the chime.
+    var now = {}, found = [];
     fresh.forEach(function (e) { e.checklists.forEach(function (c) { c.items.forEach(function (i) {
       now[i.id] = i.done;
-      if (S.known && i.done && S.known[i.id] === false && S.queue.indexOf(i.id) < 0) S.queue.push(i.id);
+      if (S.known && i.done && S.known[i.id] === false && S.queue.indexOf(i.id) < 0) { S.queue.push(i.id); found.push(i.id); }
     }); }); });
-    S.known = Object.assign(S.known || {}, now);
-    S.events = fresh;
-    var idx = S.events.findIndex(function (e) { return e.id === curId; });
-    if (idx >= 0) {
-      S.ev = idx;
-      S.pages = buildPages(S.events[S.ev]);
-      var k = S.pages.findIndex(function (p) { return pageKey(p) === curKey; });
-      S.pg = k >= 0 ? k : Math.min(S.pg, S.pages.length - 1);   // stay on the same page
-    } else {
-      // The event left today's list: carry on with whatever is now in its slot.
-      S.ev = S.events.length ? Math.min(oldEv, S.events.length - 1) : 0;
-      S.pages = buildPages(S.events[S.ev]); S.pg = 0; S.lastFlip = Date.now();
+    if (found.length) {
+      if (Date.now() - S.lastDetect >= CHIME_QUIET_MS) S.chimeIds[found[0]] = 1;
+      S.lastDetect = Date.now();
     }
+    S.known = Object.assign(S.known || {}, now);
+    S.all = fresh;
+    setVisible(visible(S.all), S.ev);
     render();
     playNext();
   }
@@ -441,11 +513,17 @@ var SERVER = '';
         if (S.anim) { S.pendingRes = res; return; }   // don't interrupt a check-off moment
         apply(res);
       })
-      .catch(function () { S.lastLoad = 'unreachable'; if (!S.events.length) { S.err = 'Can’t reach ' + server; render(); } else debug(); });
+      .catch(function () { S.lastLoad = 'unreachable'; if (!S.all.length) { S.err = 'Can’t reach ' + server; render(); } else debug(); });
   }
   // The rotation runs on its own clock; data refreshes never move it.
   function advance() {
     if (S.anim) { debug(); return; }
+    // events finishing during the day drop off the list (checked every 30 seconds)
+    if (Date.now() - S.lastFilter > 30000) {
+      S.lastFilter = Date.now();
+      var v = visible(S.all);
+      if (!sameIds(v, S.events)) { setVisible(v, S.ev); render(); }
+    }
     if (!S.events.length) {                             // nothing today: still give tv.html a "pass" every minute
       if (Date.now() - S.lastFlip >= IDLE_PASS_MS) { S.lastFlip = Date.now(); passDone(); }
       debug(); return;
@@ -462,11 +540,12 @@ var SERVER = '';
     }
     render();
   }
+  window.__lw = S;                                      // read-only hook for ?debug troubleshooting
   function fitTabs() { shrink($('#tabL'), 64, 36); shrink($('#tabR'), 64, 36); }
   fitTabs();
   if (restore()) render();                            // show the last known screen immediately after a reload
   if (document.fonts && document.fonts.load) {
-    Promise.all([document.fonts.load("700 64px Tomorrow"), document.fonts.load("600 54px Tomorrow"), document.fonts.load("400 37px Tomorrow")])
+    Promise.all([document.fonts.load("700 64px Tomorrow"), document.fonts.load("600 32px Tomorrow"), document.fonts.load("400 35px Tomorrow")])
       .then(function () {
         fitTabs();
         var key = pageKey(S.pages[S.pg]);
