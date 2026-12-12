@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1920, height=1080">
+<title>Load-In Wars · Game Checklists</title>
+<!--
+  Game Checklists: every checklist on today's hockey game card, on one screen.
+   1) Point a display at the Pi directly:   http://<pi-ip>:8090/checklists.html   (refreshes every 15 seconds)
+   2) tv.html loads it with ?embed=1 during game mode, then it tells tv.html it's done.
+  Which event: ?event=<card id> if given, otherwise today's hockey game (title has "vs", "versus" or "@").
+  Optional URL params:
+    dur=30      seconds per page (only splits into pages if everything can't fit at a readable size)
+    server=...  only needed if this file is hosted somewhere other than the Pi
+  Fitting: columns (3-6) and text size are picked automatically, largest text first. If it still won't fit at the
+  minimum size, completed items fold into a "✓ N done" line; if even that won't fit, it continues on a second page.
+-->
+<style>
+  html, body { margin:0; height:100%; background:#000; overflow:hidden; }
+  body { font-family: "Tomorrow", "Segoe UI", system-ui, Arial, sans-serif; color:#fff; }
+  :root {
+    --grain: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='240' height='240'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.95' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 .10 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+    --sheen: linear-gradient(180deg, rgba(255,255,255,.10) 0%, rgba(255,255,255,0) 45%, rgba(0,0,0,.14) 100%);
+  }
+  #tv { position:absolute; left:0; top:0; width:1920px; height:1080px; transform-origin:0 0; overflow:hidden;
+        background-color:#17191d;
+        background-image:
+          url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='300' height='300'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 .22 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>"),
+          radial-gradient(ellipse at 30% 20%, #23262c 0%, #121316 75%); }
+  #tab { position:absolute; top:0; left:50%; transform:translateX(-50%); height:96px; min-width:900px; max-width:1500px; z-index:2; white-space:nowrap;
+         border-radius:0 0 48px 48px; padding:0 60px; box-sizing:border-box; overflow:hidden;
+         background: var(--grain), var(--sheen), #0c6de9; color:#fff;
+         box-shadow: inset 0 -3px 0 rgba(0,0,0,.18), 0 6px 18px rgba(0,0,0,.35);
+         display:flex; flex-direction:column; align-items:center; justify-content:center; }
+  #tab .t { font-size:52px; font-weight:700; text-transform:uppercase; letter-spacing:1px; line-height:1; }
+  #tab .s { font-size:22px; font-weight:600; letter-spacing:2px; text-transform:uppercase; opacity:.85; margin-top:5px; }
+  /* overall progress */
+  #prog { position:absolute; left:36px; right:36px; top:114px; height:40px; border-radius:20px; overflow:hidden;
+          background:rgba(255,255,255,.07); box-shadow: inset 0 0 0 2px #2a2e36; }
+  #bar { position:absolute; left:0; top:0; bottom:0; width:0; background: var(--sheen), #1e9e4a; transition:width .8s ease; }
+  #progT { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:24px; font-weight:700;
+           text-shadow:0 2px 3px rgba(0,0,0,.5); letter-spacing:1px; }
+  /* checklists flow down each column, then into the next */
+  #cols { position:absolute; left:36px; right:36px; top:172px; bottom:54px; column-gap:22px; column-fill:auto; overflow:hidden; }
+  .cl { margin-bottom:.7em; }
+  .lead { break-inside:avoid; -webkit-column-break-inside:avoid; }      /* header always stays with its first item */
+  .hd { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline; column-gap:.5em; border-radius:10px; padding:.28em .5em .3em .6em;
+        margin-bottom:.25em; background: var(--grain), var(--sheen), #0b2c7d; box-shadow: inset 5px 0 0 #0c6de9;
+        font-size:1.08em; font-weight:700; line-height:1.15; }
+  .hd .n { overflow-wrap:break-word; min-width:0; max-width:100%; text-transform:uppercase; }   /* count drops below a long name instead of splitting a word */
+  .hd .c { flex:none; margin-left:auto; font-weight:800; color:#9fc4ff; }
+  .hd.full { box-shadow: inset 5px 0 0 #1fb04c; } .hd.full .c { color:#7dff9a; }
+  .it { display:flex; align-items:flex-start; line-height:1.25; padding:.12em .2em .12em .3em; break-inside:avoid; -webkit-column-break-inside:avoid; }
+  .it .bx { flex:none; width:.8em; height:.8em; border:.12em solid #e8ecf4; border-radius:.14em; box-sizing:border-box; margin:.2em .45em 0 0;
+            font-size:1em; line-height:.6em; text-align:center; font-weight:800; }
+  .it .tx { flex:1; min-width:0; overflow-wrap:anywhere; font-weight:600; }
+  .it.done .bx { border-color:#4d566a; color:#7dff9a; background:rgba(31,176,76,.18); }
+  .it.done .tx { color:#6f788c; font-weight:400; }
+  .fold { color:#7dff9a; font-weight:700; padding:.12em .3em; opacity:.85; }
+  #pg { position:absolute; bottom:14px; left:36px; display:flex; gap:10px; align-items:center; font-size:22px; color:#9aa3b5; }
+  #pg i { width:22px; height:22px; border-radius:50%; background:#3a3f4a; display:block; }
+  #pg i.on { background:#0c6de9; }
+  #msg { position:absolute; left:0; right:0; top:480px; text-align:center; font-size:48px; color:#9aa3b5; display:none; }
+</style>
+</head>
+<body>
+<div id="tv">
+  <div id="tab"><div class="t">Game Checklists</div><div class="s" id="tabS"></div></div>
+  <div id="prog"><div id="bar"></div><div id="progT"></div></div>
+  <div id="cols"></div>
+  <div id="pg"></div>
+  <div id="msg"></div>
+</div>
+<script>
+// ===== CONFIG: set this when uploading the file to FanConnect (leave '' when served from the Pi) =====
+var SERVER = '';
+// =====================================================================================================
+(function () {
+  'use strict';
+  var qs = new URLSearchParams(location.search);
+  var server = (qs.get('server') || SERVER || (location.protocol.indexOf('http') === 0 ? location.origin : '')).replace(/\/+$/, '');
+  var EMBED = qs.get('embed') === '1';
+  var EVENT_ID = qs.get('event') || '';
+  var PAGE_MS = Math.max(5, +(qs.get('dur') || 30)) * 1000;
+  var MAX_FONT = 34, MIN_FONT = 20, COLS = [3, 4, 5, 6];
+  var $ = function (s) { return document.getElementById(s); };
+  function tell(state) { if (EMBED && window.parent !== window) window.parent.postMessage({ loadin: 'chk', state: state }, '*'); }
+  function fit() {
+    var s = Math.min(window.innerWidth / 1920, window.innerHeight / 1080), tv = $('tv');
+    tv.style.transform = 'scale(' + s + ')';
+    tv.style.left = ((window.innerWidth - 1920 * s) / 2) + 'px';
+    tv.style.top = ((window.innerHeight - 1080 * s) / 2) + 'px';
+  }
+  window.addEventListener('resize', fit); fit();
+  function msg(t) { $('msg').style.display = t ? 'block' : 'none'; $('msg').textContent = t || ''; }
+  if (!server) { msg('Set the server address'); tell('none'); return; }
+  (function () {
+    var w = { Regular: 400, Medium: 500, SemiBold: 600, Bold: 700, ExtraBold: 800 }, css = '';
+    Object.keys(w).forEach(function (n) {
+      css += "@font-face{font-family:'Tomorrow';font-weight:" + w[n] + ";font-style:normal;font-display:block;" +
+             "src:local('Tomorrow " + n + "'),local('Tomorrow-" + n + "')," +
+             "url('" + server + "/fonts/Tomorrow-" + n + ".ttf') format('truetype');}";
+    });
+    var st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
+  })();
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+
+  // ---- which event: ?event=, else today's hockey game (a real game, not a skate or practice) ----
+  function isGame(e) { return e && e.theme === 'hockey' && /\b(vs\.?|versus|@)\s/i.test(e.name || ''); }
+  function pick(events) {
+    if (EVENT_ID) return events.filter(function (e) { return e.id === EVENT_ID; })[0] || null;
+    return events.filter(isGame)[0] || null;
+  }
+
+  // ---- layout ----
+  var cols = $('cols');
+  // sections: [{ cl, items, cont, fold }]
+  function sectionHtml(s) {
+    var done = s.cl.items.filter(function (i) { return i.done; }).length, total = s.cl.items.length;
+    var hd = '<div class="hd' + (total && done >= total ? ' full' : '') + '"><span class="n">' + esc(s.cl.name) + (s.cont ? ' (cont.)' : '') +
+             '</span><span class="c">' + done + '/' + total + '</span></div>';
+    var items = s.items, foldN = 0;
+    if (s.fold) { foldN = items.filter(function (i) { return i.done; }).length; items = items.filter(function (i) { return !i.done; }); }
+    var rows = items.map(function (it) {
+      return '<div class="it' + (it.done ? ' done' : '') + '"><span class="bx">' + (it.done ? '✓' : '') + '</span><span class="tx">' + esc(it.name) + '</span></div>';
+    });
+    if (foldN) rows.unshift('<div class="fold">✓ ' + foldN + ' done</div>');
+    if (!rows.length) rows.push('<div class="fold">✓ All done</div>');
+    return '<div class="cl"><div class="lead">' + hd + rows[0] + '</div>' + rows.slice(1).join('') + '</div>';
+  }
+  function layout(secs, font, n) {
+    cols.style.fontSize = font + 'px';
+    cols.style.columnCount = n; cols.style.webkitColumnCount = n;
+    cols.innerHTML = secs.map(sectionHtml).join('');
+    return cols.scrollWidth <= cols.clientWidth + 1 && cols.scrollHeight <= cols.clientHeight + 1;
+  }
+  function bestFit(secs) {               // largest text that fits; fewest columns at that size
+    for (var f = MAX_FONT; f >= MIN_FONT; f -= 2)
+      for (var c = 0; c < COLS.length; c++) if (layout(secs, f, COLS[c])) return { font: f, cols: COLS[c] };
+    return null;
+  }
+  function sectionsFor(ev, fold) {
+    return ev.checklists.filter(function (cl) { return cl.items && cl.items.length; })
+                        .map(function (cl) { return { cl: cl, items: cl.items, cont: false, fold: fold }; });
+  }
+  // Split into pages at the minimum size (completed items folded). Breaks between items; a split list continues as "(cont.)".
+  function paginate(ev) {
+    var flat = [];
+    sectionsFor(ev, true).forEach(function (s) {
+      var open = s.items.filter(function (i) { return !i.done; });
+      var doneItems = s.items.filter(function (i) { return i.done; });
+      // keep the folded "done" count with the first page of that list
+      flat.push({ cl: s.cl, items: doneItems.concat(open.length ? [open[0]] : []) });
+      open.slice(1).forEach(function (it) { flat.push({ cl: s.cl, items: [it] }); });
+    });
+    function build(chunks) {               // chunks -> sections (merge consecutive pieces of the same list)
+      var out = [];
+      chunks.forEach(function (c) {
+        var last = out[out.length - 1];
+        if (last && last.cl === c.cl) last.items = last.items.concat(c.items);
+        else out.push({ cl: c.cl, items: c.items.slice(), cont: false, fold: true });
+      });
+      return out;
+    }
+    var pages = [], cur = [], maxCols = COLS[COLS.length - 1];
+    for (var i = 0; i < flat.length; i++) {
+      var trial = cur.concat([flat[i]]);
+      if (cur.length && !layout(build(trial), MIN_FONT, maxCols)) { pages.push(build(cur)); cur = [flat[i]]; }
+      else cur = trial;
+    }
+    if (cur.length) pages.push(build(cur));
+    // a list is "(cont.)" when an earlier page already showed part of it
+    var seen = {};
+    pages.forEach(function (secs) {
+      secs.forEach(function (s) { s.cont = !!seen[s.cl.id || s.cl.name]; });
+      secs.forEach(function (s) { seen[s.cl.id || s.cl.name] = 1; });
+    });
+    return pages;
+  }
+  var ev = null, pages = [], pg = 0, fits = [];
+  function plan() {
+    var secs = sectionsFor(ev, false), f = bestFit(secs);
+    if (f) { pages = [secs]; fits = [f]; return; }
+    secs = sectionsFor(ev, true); f = bestFit(secs);
+    if (f) { pages = [secs]; fits = [f]; return; }
+    pages = paginate(ev);
+    fits = pages.map(function (p) { return bestFit(p) || { font: MIN_FONT, cols: COLS[COLS.length - 1] }; });
+  }
+  function render() {
+    var all = 0, done = 0;
+    ev.checklists.forEach(function (cl) { (cl.items || []).forEach(function (i) { all++; if (i.done) done++; }); });
+    $('tabS').textContent = ev.name + (ev.range ? ' · ' + ev.range : '');
+    $('bar').style.width = (all ? Math.round(done / all * 100) : 0) + '%';
+    $('progT').textContent = done + ' / ' + all + ' done' + (all ? ' · ' + Math.round(done / all * 100) + '%' : '');
+    if (pg >= pages.length) pg = 0;
+    var f = fits[pg]; layout(pages[pg], f.font, f.cols);
+    var dots = '';
+    if (pages.length > 1) {
+      for (var i = 0; i < pages.length; i++) dots += '<i class="' + (i === pg ? 'on' : '') + '"></i>';
+      dots += '<span>Page ' + (pg + 1) + ' of ' + pages.length + '</span>';
+    }
+    $('pg').innerHTML = dots;
+    msg('');
+  }
+  function hasItems(e) { return e && (e.checklists || []).some(function (cl) { return cl.items && cl.items.length; }); }
+  var sig = '';
+  function use(res) {                     // true if there's something to show; keeps the last good data on a bad refresh
+    if (!res || !res.ok || !Array.isArray(res.events)) return !!ev;
+    var e = pick(res.events);
+    if (!hasItems(e)) { if (ev && e && e.id === ev.id) return true; ev = null; return false; }   // thin refresh: keep old
+    var s = JSON.stringify(e.checklists) + e.name + e.range;
+    if (s !== sig) { sig = s; ev = e; plan(); render(); }
+    return true;
+  }
+  function fontsReady() {
+    if (!document.fonts || !document.fonts.load) return Promise.resolve();
+    return Promise.race([
+      Promise.all([document.fonts.load('700 34px Tomorrow'), document.fonts.load('600 34px Tomorrow'), document.fonts.load('400 34px Tomorrow')]).catch(function () {}),
+      new Promise(function (ok) { setTimeout(ok, 3000); })
+    ]);
+  }
+  function load() { return fetch(server + '/api/work/events', { cache: 'no-store' }).then(function (r) { return r.json(); }); }
+  function refresh() { load().then(function (res) { if (!use(res) && !EMBED) msg('No hockey game checklists today'); }).catch(function () {}); }
+
+  if (EMBED) {
+    // Each page for PAGE_MS, then hand back to tv.html. Nothing to show: skip the slide.
+    load().then(function (res) { return fontsReady().then(function () { return res; }); }).then(function (res) {
+      if (!use(res)) { tell('none'); return; }
+      tell('ready');
+      var poll = setInterval(refresh, 15000);
+      var shown = 1;
+      var t = setInterval(function () {
+        if (shown >= pages.length) { clearInterval(t); clearInterval(poll); tell('done'); return; }
+        pg = shown++; render();
+      }, PAGE_MS);
+    }).catch(function () { tell('none'); });
+  } else {
+    fontsReady().then(function () {
+      load().then(function (res) { if (!use(res)) msg((res && res.error) || 'No hockey game checklists today'); })
+            .catch(function () { msg('Can’t reach ' + server); });
+    });
+    setInterval(refresh, 15000);
+    setInterval(function () { if (ev && pages.length > 1) { pg = (pg + 1) % pages.length; render(); } }, PAGE_MS);
+    setTimeout(function () { location.reload(); }, 6 * 3600 * 1000);
+  }
+  window.__lwc = function () { return { pages: pages.length, fits: fits, ev: ev && ev.name }; };   // for troubleshooting
+})();
+</script>
+</body>
+</html>

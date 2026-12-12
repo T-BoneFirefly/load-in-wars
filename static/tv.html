@@ -11,6 +11,9 @@
      then it's back to Today's Events from the first event. Slides with nothing to show are skipped.
    - Cuts to the game when someone makes a move, once the replay has actually started, then back.
      A move during the break slides pauses them; they pick up where they left off after the replay.
+   - Game mode: from 3 hours before a hockey game's start time (title has "vs", "versus" or "@") until its end time,
+     the rotation is only Today's Events -> Look Ahead -> Game Checklists. No game cut-ins, Crew Credits or Plays of the Week.
+     Moves are still saved; they just don't take over the screen. Taken from the time range in the card title.
   Optional URL params:
     passes=3    full passes through Today's Events between break slides
     board=15    seconds for each Crew Credits slide
@@ -19,6 +22,10 @@
     chime=0.35  check-off chime volume, 0 - 1 (0 = off). Some players block sound until the screen is tapped.
     hold=4      seconds to stay on the game after a replay ends
     page=10     seconds per Today's Events page (passed to events.html)
+    gamemode=1  force game mode on (for testing); gamemode=0 = never use game mode on this screen
+    pre=180     minutes before the game's start time that game mode begins
+    gpasses=1   passes through Today's Events between Look Ahead / Checklists during game mode
+    checks=30   seconds per Game Checklists page
     debug=1     show what the rotation is doing in the corner
     server=...  only needed if this file is hosted somewhere other than the Pi
 -->
@@ -26,7 +33,7 @@
   html, body { margin:0; height:100%; background:#000; overflow:hidden; }
   iframe { position:absolute; inset:0; width:100%; height:100%; border:0; transition:opacity .6s ease; background:transparent; }
   iframe.off { opacity:0; pointer-events:none; }
-  #ev { z-index:1; } #obs { z-index:2; } #lb, #look, #pow { z-index:3; }
+  #ev { z-index:1; } #obs { z-index:2; } #lb, #look, #pow, #chk { z-index:3; }
   #dbg { position:absolute; z-index:9; left:8px; bottom:6px; font:18px monospace; color:#9fe; background:rgba(0,0,0,.65); padding:3px 8px; display:none; white-space:pre; }
 </style>
 </head>
@@ -36,6 +43,7 @@
 <iframe id="lb" class="off"></iframe>
 <iframe id="look" class="off"></iframe>
 <iframe id="pow" class="off"></iframe>
+<iframe id="chk" class="off"></iframe>
 <div id="dbg"></div>
 <script>
 // ===== CONFIG: set this when uploading the file to FanConnect (leave '' when served from the Pi) =====
@@ -55,6 +63,10 @@ var SERVER = '';
     function powDue() { return POW_MIN > 0 && Date.now() - lastPow() >= POW_MIN * 60000; }
   var HOLD_MS = Math.max(1, +(qs.get('hold') || 4)) * 1000;
   var DEBUG = qs.get('debug') === '1';
+  var GM_PARAM = qs.get('gamemode');                   // '1' force on, '0' off, otherwise automatic
+  var PRE_MIN = qs.get('pre') != null ? Math.max(0, +qs.get('pre') || 0) : 180;
+  var GPASSES = Math.max(1, +(qs.get('gpasses') || 1));
+  var CHECK_S = Math.max(5, +(qs.get('checks') || 30));
   var WAIT_MS = 20000;         // after a move, how long to wait for the replay to start before giving up
   var READY_MS = 20000;        // a break slide that isn't ready by then is skipped
   var $ = function (s) { return document.getElementById(s); };
@@ -65,18 +77,26 @@ var SERVER = '';
     { id: 'look', url: '/lookahead.html?embed=1&dur=' + LOOK_S, max: (LOOK_S + 30) * 1000 }
   ];
   var POW_SEG = { id: 'pow', url: '/pow.html?embed=1', max: 5 * 60000 };   // added to a break only when due (see powDue)
+  var CHK_SEG = { id: 'chk', url: '/checklists.html?embed=1&dur=' + CHECK_S, max: (CHECK_S * 3 + 30) * 1000 };
+  var GAME_IDS = ['look', 'chk'];                      // the only break slides during game mode
+  function breakQueue() {
+    if (gameMode) return [SEGMENTS[1], CHK_SEG];
+    return SEGMENTS.slice().concat(powDue() ? [POW_SEG] : []);
+  }
   $('ev').src = server + '/events.html?x=1' + (qs.get('page') ? '&page=' + encodeURIComponent(qs.get('page')) : '') +
                 (qs.get('chime') != null ? '&chime=' + encodeURIComponent(qs.get('chime')) : '') +
                 (DEBUG ? '&debug=1' : '') + sq;
   $('obs').src = server + '/observer.html?replay=0&poll=3' + sq;   // no idle instant replays in the rotation
   var mode = 'events', game = null, counts = null, log = [];
+  var gameMode = GM_PARAM === '1', gameEv = null;     // gameEv = the hockey game that turned game mode on
   var passes = 0, brk = null;   // brk = { queue: [segments still to show], cur: segment, shown: bool, timer, hold: finished segment still on screen }
   var visible = null;           // id of the break slide on screen
   function note(s) {
     log.unshift(new Date().toLocaleTimeString() + '  ' + s); log = log.slice(0, 5);
     if (DEBUG) {
       $('dbg').style.display = 'block';
-      $('dbg').textContent = 'mode: ' + mode + ' · passes ' + passes + '/' + PASSES +
+      $('dbg').textContent = 'mode: ' + mode + (gameMode ? ' · GAME MODE' + (gameEv ? ' (' + gameEv.name + ')' : '') : '') +
+                             ' · passes ' + passes + '/' + (gameMode ? GPASSES : PASSES) +
                              (brk ? ' · break: ' + (brk.cur ? brk.cur.id : '-') + ' then ' + brk.queue.map(function (s) { return s.id; }).join(',') : '') +
                              '\n' + log.join('\n');
     }
@@ -85,12 +105,12 @@ var SERVER = '';
     var prev = mode; mode = m;
     if (m !== prev) note(prev + ' -> ' + m + (why ? ' (' + why + ')' : ''));
     $('obs').classList.toggle('off', m !== 'game');
-    SEGMENTS.concat([POW_SEG]).forEach(function (s) { $(s.id).classList.toggle('off', !(m === 'break' && visible === s.id)); });
+    SEGMENTS.concat([POW_SEG, CHK_SEG]).forEach(function (s) { $(s.id).classList.toggle('off', !(m === 'break' && visible === s.id)); });
   }
   // ---------------- break slides ----------------
   function startBreak() {
     passes = 0;
-    brk = { queue: SEGMENTS.slice().concat(powDue() ? [POW_SEG] : []), cur: null, shown: false, timer: null, hold: null };
+    brk = { queue: breakQueue(), cur: null, shown: false, timer: null, hold: null };
     note('break slides starting');
     nextSegment();
   }
@@ -147,8 +167,8 @@ var SERVER = '';
     if (d.loadin === 'events' && d.state === 'pass') {
       if (brk || game || mode !== 'events') return;      // only passes actually on screen count
       passes++;
-      note('Today\'s Events pass ' + passes + '/' + PASSES);
-      if (passes >= PASSES) startBreak();
+      note('Today\'s Events pass ' + passes + '/' + (gameMode ? GPASSES : PASSES));
+      if (passes >= (gameMode ? GPASSES : PASSES)) startBreak();
       return;
     }
     var seg = brk && brk.cur && brk.cur.id === d.loadin ? brk.cur : null;
@@ -175,6 +195,7 @@ var SERVER = '';
     } catch (e) { return null; }
   }
   function onMove(why) {
+    if (gameMode && !game) { note('move detected: ' + why + ' (game mode: no cut-in)'); return; }
     note('move detected: ' + why);
     if (!game) game = { since: Date.now(), shown: false, quiet: 0 };
   }
@@ -216,6 +237,43 @@ var SERVER = '';
   }
   checkMoves();
   setInterval(checkMoves, 3000);
+  // ---------------- game mode: today's hockey game, from PRE_MIN before its start time until its end time ----------------
+  function toMin(h, m, ap) { return (+h % 12) * 60 + (+m || 0) + (ap.toLowerCase() === 'pm' ? 720 : 0); }
+  function gameWindow(e) {
+    var m = String(e.range || '').match(/^\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)(?:\s*-\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm))?\s*$/i);
+    if (!m) return null;
+    var start = toMin(m[1], m[2], m[3]);
+    var end = m[4] ? toMin(m[4], m[5], m[6]) : 24 * 60;     // no end time: rest of the day
+    if (end <= start) end = 24 * 60;                          // runs past midnight: rest of the day
+    return { from: start - PRE_MIN, to: end };
+  }
+  function isGame(e) { return e && e.theme === 'hockey' && /\b(vs\.?|versus|@)\s/i.test(e.name || ''); }
+  function setGameMode(on, ev) {
+    gameEv = on ? ev : null;
+    CHK_SEG.url = '/checklists.html?embed=1&dur=' + CHECK_S + (ev && ev.id ? '&event=' + encodeURIComponent(ev.id) : '');
+    if (on === gameMode) return;
+    gameMode = on;
+    note('game mode ' + (on ? 'ON' + (ev ? ': ' + ev.name : '') : 'off'));
+    passes = 0;
+    // a break already running keeps its current slide; what's left in line follows the new mode
+    if (brk) brk.queue = on ? brk.queue.filter(function (s) { return GAME_IDS.indexOf(s.id) >= 0; })
+                            : brk.queue.filter(function (s) { return s.id !== 'chk'; });
+  }
+  function checkGameMode() {
+    if (GM_PARAM === '0') return;
+    fetch(server + '/api/work/events', { cache: 'no-store' })
+      .then(function (r) { return r.json(); })
+      .then(function (res) {
+        if (!res || !res.ok || !Array.isArray(res.events)) return;      // bad refresh: keep the current mode
+        var d = new Date(), now = d.getHours() * 60 + d.getMinutes();
+        var on = res.events.filter(function (e) { var w = isGame(e) && gameWindow(e); return w && now >= w.from && now <= w.to; })[0];
+        if (GM_PARAM === '1') setGameMode(true, on || res.events.filter(isGame)[0] || null);
+        else setGameMode(!!on, on || null);
+      })
+      .catch(function () {});
+  }
+  checkGameMode();
+  setInterval(checkGameMode, 60000);
   note('started');
   setTimeout(function () { location.reload(); }, 12 * 3600 * 1000);
 })();
