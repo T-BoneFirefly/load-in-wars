@@ -235,7 +235,7 @@ var SERVER = '';
         S.chimeWave = a.createPeriodicWave(re, im);
       }
       var out = a.createGain(); out.gain.value = CHIME * 0.32; out.connect(a.destination);
-      [[0.05, 0.22], [0.10, 0.12], [0.15, 0.06]].forEach(function (e) {            // short room echo
+      [[0.10, 0.12], [0.15, 0.06]].forEach(function (e) {                          // short room echo (no 50 ms tap: it sounded like a double hit)
         var d = a.createDelay(0.3), g = a.createGain(); d.delayTime.value = e[0]; g.gain.value = e[1];
         out.connect(d); d.connect(g); g.connect(a.destination);
       });
@@ -249,7 +249,9 @@ var SERVER = '';
           lfo.connect(lg); lg.connect(o.frequency); lfo.start(t); lfo.stop(t + dur);
         }
         g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(amp, t + 0.006);
-        g.gain.setTargetAtTime(0, t + 0.006, decay); g.gain.setValueAtTime(g.gain.value, t + dur - 0.02);
+        g.gain.setTargetAtTime(0, t + 0.006, decay);
+        // fade out from the note's actual level (reading g.gain.value here returned 1.0, a full-volume blip at the end of every note)
+        g.gain.setValueAtTime(amp * Math.exp(-(dur - 0.026) / decay), t + dur - 0.02);
         g.gain.linearRampToValueAtTime(0, t + dur);
         o.connect(g); g.connect(out); o.start(t); o.stop(t + dur + 0.01);
       }
