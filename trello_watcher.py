@@ -132,6 +132,14 @@ def event_theme(card_labels, title=""):
     return None
 
 
+def label_color(card_labels):
+    """Trello label color used to color the card on the TV pages.
+    A label with "event" in its name wins (alphabetically first if there are several); otherwise the card's
+    first label. Labels with no color are skipped. None = no colored label (shown in gray)."""
+    labs = [l for l in (card_labels or []) if l.get("color")]
+    ev = sorted((l for l in labs if "event" in (l.get("name") or "").lower()), key=lambda l: (l.get("name") or "").lower())
+    pick = ev[0] if ev else (labs[0] if labs else None)
+    return pick.get("color") if pick else None
 def event_from_labels(card_labels):
     for lab in card_labels or []:
         n = (lab.get("name") or "").lower()
@@ -216,7 +224,8 @@ def _fetch_cards(today):
                         "range": time_range(cd.get("name", ""), dt),
                         "total": bd.get("checkItems", 0), "done": bd.get("checkItemsChecked", 0),
                         "complete": bool(cd.get("dueComplete")), "event": event_from_labels(cd.get("labels")),
-                        "theme": event_theme(cd.get("labels"), cd.get("name", ""))})
+                        "theme": event_theme(cd.get("labels"), cd.get("name", "")),
+                        "color": label_color(cd.get("labels"))})
     out.sort(key=lambda x: x["due"])
     return out
 
@@ -254,7 +263,7 @@ def _event_details(cd):
             items.append(row)
         lists.append({"name": cl.get("name") or "Checklist", "items": items})
     return {"id": cd["id"], "name": cd["name"], "range": cd["range"], "manager": manager, "theme": cd.get("theme"),
-            "desc": clean_desc(desc), "checklists": lists}
+            "color": cd.get("color"), "desc": clean_desc(desc), "checklists": lists}
 
 
 def _fetch_members():
@@ -292,7 +301,7 @@ def refresh_displays():
                 errors.append(f"card {cd['id']}: {type(e).__name__}")
                 ev = by_id.get(cd["id"]) or {"id": cd["id"], "name": cd["name"], "range": cd["range"],
                                              "manager": "", "desc": "", "checklists": [], "theme": cd.get("theme")}
-            ev = dict(ev, theme=cd.get("theme"), name=cd["name"], range=cd["range"])
+            ev = dict(ev, theme=cd.get("theme"), color=cd.get("color"), name=cd["name"], range=cd["range"])
             events.append(ev)
         with _CACHE_LOCK:
             _cache.update(events=events, by_id=by_id)

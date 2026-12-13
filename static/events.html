@@ -12,7 +12,7 @@
   Optional URL params:
     page=10     seconds each detail page stays up
     debug=1     show rotation/refresh status in the corner
-  Colors: hockey = blue, Sparkman = green, concert = yellow, everything else = purple.
+  Colors: each card uses its Trello label color (a label with "event" in its name wins); no colored label = gray.
   Events whose title has a same-day end time that passed 30+ minutes ago collapse into "✓ N earlier events".
   Long descriptions continue on extra "Event Details (2/3)" pages instead of being cut off.
   Inside tv.html: reports each complete pass through today's events, starts over from the first event
@@ -45,20 +45,16 @@
   .pastSummary { height:46px; margin-bottom:6px; display:flex; align-items:center; justify-content:center;
                  font-size:26px; font-weight:700; color:#e6f4ff; background:rgba(8,20,40,.45);
                  box-shadow: inset 0 -3px 0 rgba(0,0,0,.25); }
-  .row { --base:#2c1466; --fg:#7a5bc4;                       /* default = purple */
+  .row { --base:var(--dim); --fg:var(--fgd);                 /* colors set per card from its Trello label */
          height:92px; margin-bottom:6px; display:flex; flex-direction:row; align-items:center; justify-content:space-between;
          gap:14px; padding:0 22px; box-sizing:border-box; position:relative;
          background: var(--grain), var(--sheen), var(--base); color:var(--fg);
          box-shadow: inset 0 2px 0 rgba(255,255,255,.10), inset 0 -4px 0 rgba(0,0,0,.28); }
-  .row.on        { --base:#7b3fe4; --fg:#fff; }
-  .row.hockey    { --base:#0b2c7d; --fg:#3e60b0; }
-  .row.hockey.on { --base:#0c6de9; --fg:#fff; }
-  .row.sparkman    { --base:#0e4421; --fg:#3f8f5a; }
-  .row.sparkman.on { --base:#1fb04c; --fg:#fff; }
-  .row.concert     { --base:#5a4700; --fg:#a88e2a; }
-  .row.concert.on  { --base:#f5c400; --fg:#1a1500; }
+  .row.on { --base:var(--on); --fg:var(--ink); }
   /* white stroke on the selected event (drawn inside the cell so nothing shifts) */
   .row.on { box-shadow: inset 0 0 0 5px #fff, inset 0 0 26px rgba(255,255,255,.35), inset 0 -4px 0 rgba(0,0,0,.2); z-index:1; }
+  .row.on.lite { box-shadow: inset 0 0 0 5px #16140c, inset 0 0 26px rgba(0,0,0,.25), inset 0 -4px 0 rgba(0,0,0,.2); }
+  .row.on.lite .nm { text-shadow:none; }
   /* names wrap to a second line instead of being cut off; the font shrinks if two lines still aren't enough */
   .row .nm { font-size:32px; font-weight:600; line-height:1.12; max-height:2.24em; overflow:hidden; overflow-wrap:anywhere;
              flex:1; min-width:0; text-align:left; text-shadow:0 2px 3px rgba(0,0,0,.25); }
@@ -69,21 +65,16 @@
             background: var(--grain), linear-gradient(180deg, #339cda 0%, #2b8cc9 100%);
             box-shadow:0 0 0 4px #0b1428, 0 14px 40px rgba(0,0,0,.45), inset 0 8px 24px rgba(0,0,0,.12);
             display:flex; flex-direction:column; }
-  /* event-type outline (class set from code, so it works on older signage browsers) */
-  #detail.hockey   { box-shadow:0 0 0 6px #0c6de9, 0 0 28px rgba(12,109,233,.55), 0 14px 40px rgba(0,0,0,.45), inset 0 8px 24px rgba(0,0,0,.12); }
-  #detail.concert  { box-shadow:0 0 0 6px #f5c400, 0 0 28px rgba(245,196,0,.5), 0 14px 40px rgba(0,0,0,.45), inset 0 8px 24px rgba(0,0,0,.12); }
-  #detail.sparkman { box-shadow:0 0 0 6px #1fb04c, 0 0 28px rgba(31,176,76,.5), 0 14px 40px rgba(0,0,0,.45), inset 0 8px 24px rgba(0,0,0,.12); }
-  #dHead { --base:#7b3fe4; --fg:#fff;                           /* matches the selected event's color */
+  /* outline in the card's label color (cards with no colored label get none) */
+  #detail.labeled { box-shadow:0 0 0 6px var(--on), 0 0 28px var(--glow), 0 14px 40px rgba(0,0,0,.45), inset 0 8px 24px rgba(0,0,0,.12); }
+  #dHead { --base:var(--on); --fg:var(--ink);                   /* matches the selected event's color */
            height:150px; flex:none; background: var(--grain), var(--sheen), var(--base); color:var(--fg);
            box-shadow: inset 0 2px 0 rgba(255,255,255,.18), inset 0 -4px 0 rgba(0,0,0,.25);
            display:flex; flex-direction:column; align-items:center; justify-content:center; padding:0 30px; box-sizing:border-box;
            transition: background-color .4s ease; }
-  #dHead.hockey   { --base:#0c6de9; }
-  #dHead.sparkman { --base:#1fb04c; }
-  #dHead.concert  { --base:#f5c400; --fg:#1a1500; }
   #dName { font-size:64px; font-weight:700; text-transform:uppercase; line-height:1.05; white-space:nowrap; overflow:hidden;
            text-overflow:ellipsis; max-width:100%; text-shadow:0 2px 4px rgba(0,0,0,.25); }
-  #dHead.concert #dName { text-shadow:none; }
+  #dHead.lite #dName { text-shadow:none; }
   #dTime { font-size:40px; line-height:1.15; margin-top:6px; white-space:nowrap; overflow:hidden; max-width:100%; }
   #dTime b { font-weight:700; }
   #dBody { flex:1; padding:26px 34px 0; color:#10141c; overflow:hidden; box-sizing:border-box; position:relative; }
@@ -138,6 +129,28 @@ var SERVER = '';
     });
     var st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
   })();
+  // ---- card colors come from the card's Trello label (picked on the server); no colored label = medium gray ----
+  var TRELLO = { green: '#1fb04c', yellow: '#f5c400', orange: '#f28a2e', red: '#e5483f', purple: '#7b3fe4',
+                 blue: '#0c6de9', sky: '#1fb3e6', lime: '#7fd13b', pink: '#e8619f', black: '#454a54' };
+  var GRAY = '#7d828c';
+  var OLD_THEME = { hockey: 'blue', sparkman: 'green', concert: 'yellow' };   // only if the server hasn't been updated yet
+  function rgb(h) { h = h.replace('#', ''); return [0, 2, 4].map(function (i) { return parseInt(h.substr(i, 2), 16); }); }
+  function mix(a, b, t) {
+    var x = rgb(a), y = rgb(b);
+    return '#' + x.map(function (v, i) { return ('0' + Math.round(v + (y[i] - v) * t).toString(16)).slice(-2); }).join('');
+  }
+  function lum(h) { var c = rgb(h); return (0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]) / 255; }
+  function cardColor(e) {
+    var name = e && e.color !== undefined ? e.color : (e && OLD_THEME[e.theme]) || null;
+    var m = /^([a-z]+?)(_light|_dark)?$/.exec(name || ''), on = m && TRELLO[m[1]];
+    if (on && m[2] === '_light') on = mix(on, '#ffffff', 0.4);
+    if (on && m[2] === '_dark') on = mix(on, '#000000', 0.35);
+    var labeled = !!on; on = on || GRAY;
+    var lite = lum(on) > 0.62;                     // bright colors (yellow, lime, light shades) get dark text
+    return { on: on, dim: mix(on, '#000000', 0.55), fgd: mix(on, '#8d95a5', 0.3), ink: lite ? '#16140c' : '#ffffff',
+             glow: on + '8c', lite: lite, labeled: labeled };
+  }
+  function colorVars(c) { return '--on:' + c.on + ';--dim:' + c.dim + ';--fgd:' + c.fgd + ';--ink:' + c.ink + ';--glow:' + c.glow; }
   // S.all = every event today; S.events = the ones shown and rotated (past events removed)
   var S = { all: [], events: [], ev: 0, pages: [], pg: 0, err: '', paused: false,
             lastFlip: Date.now(), loads: 0, kept: 0, lastLoad: '', resumed: false, started: Date.now(),
@@ -272,7 +285,8 @@ var SERVER = '';
     if (past > 0) html += '<div class="pastSummary">✓ ' + past + ' earlier event' + (past === 1 ? '' : 's') + '</div>';
     for (var i = start; i < Math.min(n, start + ROWS); i++) {
       var e = S.events[i];
-      html += '<div class="row' + (e.theme ? ' ' + e.theme : '') + (i === S.ev ? ' on' : '') + '"><div class="nm">' + esc(e.name) +
+      var c = cardColor(e);
+      html += '<div class="row' + (c.lite ? ' lite' : '') + (i === S.ev ? ' on' : '') + '" style="' + colorVars(c) + '"><div class="nm">' + esc(e.name) +
               '</div><div class="tm">' + esc(String(e.range || '').split(/\s+-\s+/)[0]) + '</div></div>';
     }
     $('#rows').innerHTML = html;
@@ -281,9 +295,11 @@ var SERVER = '';
   }
   function renderDetail() {
     var ev = S.events[S.ev], pg = S.pages[S.pg] || { k: 'empty' };
-    var theme = (ev && ev.theme) || '';
-    $('#dHead').className = theme;
-    $('#detail').className = theme;
+    var c = cardColor(ev);
+    $('#dHead').className = c.lite ? 'lite' : '';
+    $('#dHead').setAttribute('style', colorVars(c));
+    $('#detail').className = ev && c.labeled ? 'labeled' : '';
+    $('#detail').setAttribute('style', colorVars(c));
     if (!ev) {
       $('#dName').textContent = 'No events today';
       $('#dTime').textContent = S.err ? '' : new Date().toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
