@@ -8,15 +8,15 @@
   Today's Events display (FanConnect / any browser-based signage)
    1) Point the display at the Pi directly:   http://<pi-ip>:8090/events.html
    2) Or upload this file as an HTML app and set SERVER below (or ?server=http://<pi-ip>:8090).
+  Shows event descriptions only. Checklists and the check-off animation live on checklists.html.
   Optional URL params:
     page=10     seconds each detail page stays up
-    chime=0.35  check-off chime volume, 0 - 1 (0 = off)
     debug=1     show rotation/refresh status in the corner
   Colors: hockey = blue, Sparkman = green, concert = yellow, everything else = purple.
   Events whose title has a same-day end time that passed 30+ minutes ago collapse into "✓ N earlier events".
   Long descriptions continue on extra "Event Details (2/3)" pages instead of being cut off.
-  Inside tv.html: reports each complete pass through today's events, and starts over from the
-  first event when tv.html asks it to.
+  Inside tv.html: reports each complete pass through today's events, starts over from the first event
+  when tv.html asks it to, and pauses while tv.html shows something else on top (check-off moments).
 -->
 <style>
   html, body { margin:0; height:100%; background:#000; overflow:hidden; }
@@ -91,35 +91,12 @@
   .sec span { font-weight:400; text-transform:none; }
   /* no line limit: anything that doesn't fit continues on the next Event Details page */
   .desc { font-size:37px; line-height:1.45; white-space:pre-line; overflow-wrap:anywhere; }
-  /* checklist items: long names wrap; who/when sits on the same line as the item */
-  .it { display:flex; align-items:flex-start; font-size:35px; line-height:46px; padding:3px 8px; margin:0 -8px; border-radius:10px; }
-  .it .tx { flex:1; min-width:0; overflow-wrap:anywhere; }
-  .it.done .tx { color:#24425f; }
-  .who { font-size:25px; font-weight:600; color:#173a5c; margin-left:12px; white-space:nowrap; }
-  .box { flex:none; width:28px; height:28px; border:3px solid #10141c; border-radius:4px; box-sizing:border-box;
-         margin:9px 14px 0 0; text-align:center; font-size:22px; line-height:22px; font-weight:700; }
-  .it.done .box { background:#dfe8f4; border-color:#7d8fa8; color:#1f7a3a; }
   .none { font-size:44px; margin-top:10px; }
   #detDots { height:86px; flex:none; display:flex; align-items:center; justify-content:center; }
   #measure { position:absolute; left:-9999px; top:0; width:1147px; visibility:hidden; }
   .dots { display:flex; gap:10px; }
   .dots i { width:34px; height:34px; border-radius:50%; background:#4a5aa8; display:block; box-shadow:inset 0 -3px 0 rgba(0,0,0,.2); }
   .dots i.on { background:#0c6de9; }
-  /* ---------- task-completed drop-down + check-off animation ---------- */
-  #drop { position:absolute; z-index:20; left:661px; width:1215px; top:0; transform:translateY(-110%); transition:transform .55s cubic-bezier(.2,.9,.3,1.2);
-          background: var(--grain), var(--sheen), #1e9e4a; color:#fff; border-radius:0 0 40px 40px; padding:14px 40px 18px; box-sizing:border-box;
-          box-shadow:0 12px 40px rgba(0,0,0,.45); text-align:center; }
-  #drop.show { transform:translateY(0); }
-  #drop .k { font-size:30px; font-weight:700; letter-spacing:4px; opacity:.85; }
-  #drop .m { font-size:44px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  #drop .cc { font-size:34px; font-weight:700; color:#d9ffe4; }
-  #drop .cc:empty { display:none; }
-  .it.flash { animation:flash 2.4s ease; }
-  @keyframes flash { 0%{background:rgba(46,204,113,0)} 15%{background:rgba(46,204,113,.75)} 100%{background:rgba(46,204,113,0)} }
-  .it.pop .box { animation:pop .7s ease; }
-  @keyframes pop { 0%{transform:scale(1)} 45%{transform:scale(1.7); background:#2ecc71; border-color:#1f7a3a; color:#fff} 100%{transform:scale(1)} }
-  .who.fadein { animation:fadein .9s ease both; }
-  @keyframes fadein { from{opacity:0} to{opacity:1} }
   #dbg { position:absolute; z-index:30; right:10px; bottom:4px; font:20px monospace; color:#9fe; background:rgba(0,0,0,.6); padding:2px 8px; display:none; }
 </style>
 </head>
@@ -134,7 +111,6 @@
     <div id="detDots"></div>
   </div>
   <div id="measure"></div>
-  <div id="drop"><div class="k">✓ TASK COMPLETED</div><div class="m" id="dropMsg"></div><div class="cc" id="dropCC"></div></div>
   <div id="dbg"></div>
 </div>
 <script>
@@ -148,12 +124,9 @@ var SERVER = '';
   var PAGE_MS = Math.max(1, +(qs.get('page') || 10)) * 1000;
   var DEBUG = qs.get('debug') === '1';
   var ROWS = 8;                  // events per list page
-  var ANIM_MS = 10000;           // how long a task-completed moment holds the screen
   var IDLE_PASS_MS = 60000;      // with no events today, one "pass" = this long
   var PAST_GRACE_MIN = 30;       // an event collapses this many minutes after its end time
-  var CHIME_QUIET_MS = 30000;    // a new run of check-offs chimes only after this much quiet
-  var CHIME = (function () { var v = parseFloat(qs.get('chime')); return isFinite(v) ? Math.max(0, Math.min(1, v)) : 0.35; })();
-  var SAVE_KEY = 'loadin_events_state_v2';
+  var SAVE_KEY = 'loadin_events_state_v3';
   var $ = function (s) { return document.querySelector(s); };
   // Tomorrow font: use it if the display already has it installed, otherwise load the copy on the Pi.
   (function () {
@@ -166,9 +139,9 @@ var SERVER = '';
     var st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
   })();
   // S.all = every event today; S.events = the ones shown and rotated (past events removed)
-  var S = { all: [], events: [], ev: 0, pages: [], pg: 0, err: '', anim: null, queue: [], known: null,
+  var S = { all: [], events: [], ev: 0, pages: [], pg: 0, err: '', paused: false,
             lastFlip: Date.now(), loads: 0, kept: 0, lastLoad: '', resumed: false, started: Date.now(),
-            passes: 0, restartAfterAnim: false, lastDetect: 0, chimeIds: {}, lastFilter: 0 };
+            passes: 0, lastFilter: 0 };
   function fit() {
     var s = Math.min(window.innerWidth / 1920, window.innerHeight / 1080), tv = $('#tv');
     tv.style.transform = 'scale(' + s + ')';
@@ -177,7 +150,6 @@ var SERVER = '';
   }
   window.addEventListener('resize', fit); fit();
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
-  function clock(ts) { return new Date(ts * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).toLowerCase().replace(/\s/g, ''); }
   function today() { var d = new Date(); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); }
   function shrink(el, max, min) {          // single-line text: shrink until it fits the width
     var size = max; el.style.fontSize = size + 'px';
@@ -197,7 +169,8 @@ var SERVER = '';
     var el = $('#dbg'); el.style.display = 'block';
     el.textContent = 'event ' + (S.ev + 1) + '/' + S.events.length + ' (' + (S.all.length - S.events.length) + ' past) · page ' +
                      (S.pg + 1) + '/' + S.pages.length + ' · passes ' + S.passes + ' · loads ' + S.loads + ' · kept-old ' + S.kept +
-                     ' · ' + S.lastLoad + (S.resumed ? ' · resumed' : '') + ' · up ' + Math.round((Date.now() - S.started) / 1000) + 's';
+                     ' · ' + S.lastLoad + (S.paused ? ' · PAUSED' : '') + (S.resumed ? ' · resumed' : '') +
+                     ' · up ' + Math.round((Date.now() - S.started) / 1000) + 's';
   }
   // ---- past events: only when the title has a full same-day range whose end passed 30+ minutes ago ----
   function toMin(h, m, ap) { return (+h % 12) * 60 + (+m) + (ap.toLowerCase() === 'pm' ? 720 : 0); }
@@ -212,53 +185,6 @@ var SERVER = '';
   function visible(all) {
     var v = all.filter(function (e) { return !hasEnded(e); });
     return v.length ? v : all;                     // if everything is over, keep showing the day
-  }
-  // ---- chime (generated in code, no sound file). Signage browsers may block sound until the screen is tapped. ----
-  var actx = null;
-  function audio() {
-    if (!actx) { var AC = window.AudioContext || window.webkitAudioContext; if (AC) { try { actx = new AC(); } catch (e) {} } }
-    return actx;
-  }
-  ['pointerdown', 'keydown', 'touchstart'].forEach(function (t) {
-    window.addEventListener(t, function () { var a = audio(); if (a && a.state === 'suspended') a.resume(); }, { passive: true });
-  });
-  function playChime() {
-    if (!CHIME) return;
-    var a = audio(); if (!a) return;
-    try {
-      if (a.state === 'suspended') a.resume();
-      // "Unlock" fanfare: quick G-C-E rise into a ringing C major chord. Half bell tone, half 8-bit square.
-      if (!S.chimeWave) {
-        var n = 16, re = new Float32Array(n), im = new Float32Array(n);
-        im[1] = 0.55; im[2] = 0.275; im[3] = 0.1375;                                // bell partials
-        for (var k = 1; k < n; k += 2) im[k] += 0.45 * 1.1 * 4 / (Math.PI * k);   // square partials
-        S.chimeWave = a.createPeriodicWave(re, im);
-      }
-      var out = a.createGain(); out.gain.value = CHIME * 0.32; out.connect(a.destination);
-      [[0.10, 0.12], [0.15, 0.06]].forEach(function (e) {                          // short room echo (no 50 ms tap: it sounded like a double hit)
-        var d = a.createDelay(0.3), g = a.createGain(); d.delayTime.value = e[0]; g.gain.value = e[1];
-        out.connect(d); d.connect(g); g.connect(a.destination);
-      });
-      var t0 = a.currentTime + 0.02;
-      function note(freq, at, dur, amp, decay, vib) {
-        var t = t0 + at, o = a.createOscillator(), g = a.createGain();
-        o.setPeriodicWave(S.chimeWave); o.frequency.value = freq;
-        if (vib) {                                                                  // slight shimmer on the held chord
-          var lfo = a.createOscillator(), lg = a.createGain();
-          lfo.frequency.value = 6; lg.gain.setValueAtTime(0, t); lg.gain.linearRampToValueAtTime(freq * vib, t + 0.15);
-          lfo.connect(lg); lg.connect(o.frequency); lfo.start(t); lfo.stop(t + dur);
-        }
-        g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(amp, t + 0.006);
-        g.gain.setTargetAtTime(0, t + 0.006, decay);
-        // fade out from the note's actual level (reading g.gain.value here returned 1.0, a full-volume blip at the end of every note)
-        g.gain.setValueAtTime(amp * Math.exp(-(dur - 0.026) / decay), t + dur - 0.02);
-        g.gain.linearRampToValueAtTime(0, t + dur);
-        o.connect(g); g.connect(out); o.start(t); o.stop(t + dur + 0.01);
-      }
-      [392.0, 523.25, 659.25].forEach(function (f, i) { note(f, i * 0.08, 0.14, 0.30, 0.09, 0); });   // G4 C5 E5
-      [[1046.5, 0.36], [783.99, 0.24], [659.25, 0.20]].forEach(function (c) { note(c[0], 0.24, 0.76, c[1], 0.32, 0.004); });  // C6 chord
-      S.chimes = (S.chimes || 0) + 1;
-    } catch (e) {}
   }
   // ---- tell tv.html when a complete pass through today's events has finished ----
   function passDone() {
@@ -277,8 +203,6 @@ var SERVER = '';
       var d = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null');
       if (!d || d.day !== today() || !Array.isArray(d.events) || !d.events.length) return false;
       S.all = d.events; S.events = visible(S.all);
-      S.known = {};
-      S.all.forEach(function (e) { e.checklists.forEach(function (c) { c.items.forEach(function (i) { S.known[i.id] = i.done; }); }); });
       var idx = S.events.findIndex(function (e) { return e.id === d.evId; });
       S.ev = idx >= 0 ? idx : 0;
       S.pages = buildPages(S.events[S.ev]);
@@ -288,23 +212,7 @@ var SERVER = '';
       return true;
     } catch (e) { return false; }
   }
-  // ---- checklist item markup ----
-  function whoHtml(it, cls) {
-    if (!(it.by || it.at)) return '';
-    return '<span class="who' + (cls ? ' ' + cls : '') + '">' + esc([it.by, it.at ? clock(it.at) : ''].filter(Boolean).join(' · ')) + '</span>';
-  }
-  function itemHtml(it, pending) {
-    var done = it.done && !pending;
-    return '<div class="it' + (done ? ' done' : '') + '" data-id="' + esc(it.id) + '"><span class="box">' + (done ? '✓' : '') +
-           '</span><span class="tx">' + esc(it.name) + (done ? whoHtml(it) : '') + '</span></div>';
-  }
-  // items still waiting for their own check-off moment stay unchecked until it plays
-  function isPending(id, pendingId) { return id === pendingId || S.queue.indexOf(id) >= 0; }
-  function secHtml(cl, part, parts, pendingId) {
-    var done = cl.items.filter(function (i) { return i.done && !isPending(i.id, pendingId); }).length;
-    return '<div class="sec">' + esc(cl.name) + ' <span>(' + done + '/' + cl.items.length + ' done' + (parts > 1 ? ' · ' + part + '/' + parts : '') + ')</span></div>';
-  }
-  // ---- Event Details markup (the Event Manager now lives in the header) ----
+  // ---- Event Details markup (the Event Manager lives in the header) ----
   function detailsHtml(ev, part, parts, text) {
     return '<div class="sec">Event Details' + (parts > 1 ? ' <span>(' + part + '/' + parts + ')</span>' : '') + '</div>' +
            (text ? '<div class="desc">' + esc(text) + '</div>' : '');
@@ -340,37 +248,21 @@ var SERVER = '';
     if (cur.length) flush();
     return pages.filter(function (t) { return t.trim(); });
   }
-  // ---- detail pages: description pages, then each checklist split by measured height ----
+  // ---- detail pages: the description only (checklists are on checklists.html) ----
   function buildPages(ev) {
-    var pages = [];
     if (!ev) return [{ k: 'empty' }];
-    var m = $('#measure'), body = $('#dBody');
+    var pages = [], body = $('#dBody');
     var avail = (body.clientHeight || 736) - 26 - 8;
     if (ev.desc && String(ev.desc).trim()) {
       var parts = splitDesc(ev, avail);
       parts.forEach(function (text, i) { pages.push({ k: 'details', part: i + 1, parts: parts.length, text: text }); });
     }
-    ev.checklists.forEach(function (cl, ci) {
-      if (!cl.items.length) return;
-      m.innerHTML = secHtml(cl, 1, 2);
-      var budget = avail - m.offsetHeight - 6;
-      var chunks = [], cur = [], used = 0;
-      cl.items.forEach(function (it) {
-        m.innerHTML = itemHtml(it, false);
-        var h = m.offsetHeight;
-        if (cur.length && used + h > budget) { chunks.push(cur); cur = []; used = 0; }
-        cur.push(it); used += h;
-      });
-      if (cur.length) chunks.push(cur);
-      chunks.forEach(function (items, i) { pages.push({ k: 'check', ci: ci, cl: cl, part: i + 1, parts: chunks.length, items: items }); });
-    });
-    m.innerHTML = '';
+    $('#measure').innerHTML = '';
     if (!pages.length) pages.push({ k: 'none' });
     return pages;
   }
   function pageKey(p) {
     if (!p) return '';
-    if (p.k === 'check') return 'c' + p.ci + ':' + p.cl.name + ':' + p.part;
     if (p.k === 'details') return 'd' + p.part;
     return p.k;
   }
@@ -387,7 +279,7 @@ var SERVER = '';
     document.querySelectorAll('.row .nm').forEach(function (el) { shrinkTall(el, 32, 22); });
     $('#listDots').innerHTML = dots(Math.ceil(n / ROWS), Math.floor(S.ev / ROWS));
   }
-  function renderDetail(pendingId) {
+  function renderDetail() {
     var ev = S.events[S.ev], pg = S.pages[S.pg] || { k: 'empty' };
     var theme = (ev && ev.theme) || '';
     $('#dHead').className = theme;
@@ -404,19 +296,13 @@ var SERVER = '';
     $('#dTime').innerHTML = esc(ev.range) + (ev.manager ? ' &nbsp;·&nbsp; <b>Event Manager:</b> ' + esc(ev.manager) : '');
     shrink($('#dName'), 64, 36);
     shrink($('#dTime'), 40, 24);
-    var b = '';
-    if (pg.k === 'details') {
-      b = detailsHtml(ev, pg.part || 1, pg.parts || 1, pg.text != null ? pg.text : ev.desc);
-    } else if (pg.k === 'check') {
-      b = secHtml(pg.cl, pg.part, pg.parts, pendingId);
-      pg.items.forEach(function (it) { b += itemHtml(it, isPending(it.id, pendingId)); });
-    } else {
-      b = '<div class="sec">Event Details</div><div class="none">No details or checklists on this card yet.</div>';
-    }
+    var b;
+    if (pg.k === 'details') b = detailsHtml(ev, pg.part || 1, pg.parts || 1, pg.text != null ? pg.text : ev.desc);
+    else b = '<div class="sec">Event Details</div><div class="none">No event details yet.</div>';
     $('#dBody').innerHTML = b;
     $('#detDots').innerHTML = dots(S.pages.length, S.pg);
   }
-  function render(pendingId) { renderList(); renderDetail(pendingId); debug(); if (!S.anim) save(); }
+  function render() { renderList(); renderDetail(); debug(); save(); }
   // ---- switch to a new visible list (past events dropping off, or fresh data) while keeping the current page ----
   function setVisible(list, oldIdx) {
     var curId = S.events[S.ev] && S.events[S.ev].id, curKey = pageKey(S.pages[S.pg]);
@@ -433,66 +319,20 @@ var SERVER = '';
     }
   }
   function sameIds(a, b) { return a.length === b.length && a.every(function (e, i) { return e.id === b[i].id; }); }
-  // ---- start over from the first event (tv.html asks for this after its break slides) ----
+  // ---- messages from tv.html: start over from the first event, pause, resume ----
   function restartRotation() {
-    if (S.anim) { S.restartAfterAnim = true; return; }
     S.ev = 0; S.pg = 0;
     S.pages = buildPages(S.events[0]);
     S.lastFlip = Date.now();
     render();
   }
   window.addEventListener('message', function (e) {
-    if (e.data && e.data.loadin === 'restart') restartRotation();
+    var d = e.data;
+    if (!d || !d.loadin) return;
+    if (d.loadin === 'restart') restartRotation();
+    else if (d.loadin === 'pause') { S.paused = true; debug(); }
+    else if (d.loadin === 'resume') { S.paused = false; S.lastFlip = Date.now(); debug(); }
   });
-  // ---- task-completed moment: drop-down, flip to the item's page, check it off ----
-  function findItem(itemId) {
-    for (var e = 0; e < S.events.length; e++)
-      for (var c = 0; c < S.events[e].checklists.length; c++)
-        for (var i = 0; i < S.events[e].checklists[c].items.length; i++)
-          if (S.events[e].checklists[c].items[i].id === itemId) return { ev: e, item: S.events[e].checklists[c].items[i] };
-    return null;
-  }
-  function playNext() {
-    if (S.anim || !S.queue.length) return;
-    var id = S.queue.shift(), f = findItem(id);
-    if (!f) { delete S.chimeIds[id]; return playNext(); }   // item belongs to an event that's already over
-    S.anim = { id: id, ret: { ev: S.events[S.ev] && S.events[S.ev].id, key: pageKey(S.pages[S.pg]) } };
-    S.ev = f.ev;
-    S.pages = buildPages(S.events[S.ev]);
-    S.pg = Math.max(0, S.pages.findIndex(function (p) { return p.k === 'check' && p.items.some(function (i) { return i.id === id; }); }));
-    render(id);                                        // shown unchecked first
-    var ev = S.events[S.ev];
-    $('#dropMsg').textContent = (f.item.by ? f.item.by + ' · ' : '') + f.item.name + ' · ' + ev.name;
-    $('#dropCC').textContent = f.item.crew ? '+' + f.item.crew + ' Crew Credit' + (f.item.crew === 1 ? '' : 's') : '';
-    $('#drop').classList.add('show');
-    if (S.chimeIds[id]) { delete S.chimeIds[id]; playChime(); }   // only the first of a run of check-offs
-    setTimeout(function () {                           // check it off
-      var row = document.querySelector('.it[data-id="' + id.replace(/"/g, '') + '"]');
-      if (!row) return;
-      row.classList.add('done', 'pop', 'flash');
-      row.querySelector('.box').textContent = '✓';
-      var pg = S.pages[S.pg], sec = document.querySelector('#dBody .sec');
-      if (pg && pg.k === 'check' && sec) sec.outerHTML = secHtml(pg.cl, pg.part, pg.parts);
-      var who = whoHtml(f.item, 'fadein');
-      if (who) row.querySelector('.tx').insertAdjacentHTML('beforeend', who);
-    }, 1600);
-    setTimeout(function () { $('#drop').classList.remove('show'); }, ANIM_MS - 1200);
-    setTimeout(function () {
-      var ret = S.anim.ret;
-      S.anim = null; S.lastFlip = Date.now();
-      if (S.pendingRes) { var r = S.pendingRes; S.pendingRes = null; apply(r); }
-      if (S.restartAfterAnim) { S.restartAfterAnim = false; restartRotation(); playNext(); return; }
-      // resume the normal rotation where it left off (the check-off moment doesn't count toward the pass)
-      var idx = S.events.findIndex(function (e) { return e.id === ret.ev; });
-      if (idx >= 0) {
-        S.ev = idx; S.pages = buildPages(S.events[S.ev]);
-        var k = S.pages.findIndex(function (p) { return pageKey(p) === ret.key; });
-        S.pg = k >= 0 ? k : Math.min(S.pg, S.pages.length - 1);
-      }
-      render();
-      playNext();
-    }, ANIM_MS);
-  }
   // ---- apply fresh data without disturbing the rotation ----
   function apply(res) {
     S.loads++;
@@ -503,43 +343,26 @@ var SERVER = '';
       return;
     }
     S.err = ''; S.lastLoad = 'ok';
-    var fresh = res.events, prev = {};
+    var prev = {};
     S.all.forEach(function (e) { prev[e.id] = e; });
     // If Trello hiccuped and an event came back thinner than before, keep its previous details.
-    fresh = fresh.map(function (e) {
+    S.all = res.events.map(function (e) {
       var p = prev[e.id];
-      if (p && p.checklists.length && !e.checklists.length) { S.kept++; return Object.assign({}, e, { checklists: p.checklists, manager: e.manager || p.manager, desc: e.desc || p.desc }); }
-      if (p && !e.manager && !e.desc && (p.manager || p.desc)) return Object.assign({}, e, { manager: p.manager, desc: p.desc });
+      if (p && !e.manager && !e.desc && (p.manager || p.desc)) { S.kept++; return Object.assign({}, e, { manager: p.manager, desc: p.desc }); }
       return e;
     });
-    // Spot items that just got checked (not on the first load). The first one after 30s of quiet gets the chime.
-    var now = {}, found = [];
-    fresh.forEach(function (e) { e.checklists.forEach(function (c) { c.items.forEach(function (i) {
-      now[i.id] = i.done;
-      if (S.known && i.done && S.known[i.id] === false && S.queue.indexOf(i.id) < 0) { S.queue.push(i.id); found.push(i.id); }
-    }); }); });
-    if (found.length) {
-      if (Date.now() - S.lastDetect >= CHIME_QUIET_MS) S.chimeIds[found[0]] = 1;
-      S.lastDetect = Date.now();
-    }
-    S.known = Object.assign(S.known || {}, now);
-    S.all = fresh;
     setVisible(visible(S.all), S.ev);
     render();
-    playNext();
   }
   function load() {
     fetch(server + '/api/work/events', { cache: 'no-store' })
       .then(function (r) { return r.json(); })
-      .then(function (res) {
-        if (S.anim) { S.pendingRes = res; return; }   // don't interrupt a check-off moment
-        apply(res);
-      })
+      .then(apply)
       .catch(function () { S.lastLoad = 'unreachable'; if (!S.all.length) { S.err = 'Can’t reach ' + server; render(); } else debug(); });
   }
   // The rotation runs on its own clock; data refreshes never move it.
   function advance() {
-    if (S.anim) { debug(); return; }
+    if (S.paused) { debug(); return; }
     // events finishing during the day drop off the list (checked every 30 seconds)
     if (Date.now() - S.lastFilter > 30000) {
       S.lastFilter = Date.now();
@@ -574,7 +397,7 @@ var SERVER = '';
         S.pages = buildPages(S.events[S.ev]);
         var k = S.pages.findIndex(function (p) { return pageKey(p) === key; });
         S.pg = k >= 0 ? k : Math.min(S.pg, S.pages.length - 1);
-        if (!S.anim) render();
+        render();
       })
       .catch(function () {});
   }

@@ -6,26 +6,30 @@
 <title>Load-In Wars · TV</title>
 <!--
   Load-In Wars TV rotation. Point the display at:   http://<pi-ip>:8090/tv.html
-   - Today's Events is the main page. After it plays through every event and page 3 times, the break slides run:
-       All-Time Crew Credits (15s) -> Week of ... (15s) -> Crew Goal (15s) -> Look Ahead (This Week + Next Week, 45s) -> Plays of the Week
+   - Today's Events (descriptions only) plays through every event twice, then the break slides run:
+       Checklists (2s per open item + 1.5s per completed item, per page) -> Look Ahead (45s)
+       -> All-Time Crew Credits (10s) -> Week of ... (10s) -> Crew Goal (10s) -> Plays of the Week (at most every 2 hours)
      then it's back to Today's Events from the first event. Slides with nothing to show are skipped.
    - Cuts to the game when someone makes a move, once the replay has actually started, then back.
      A move during the break slides pauses them; they pick up where they left off after the replay.
+   - Check-offs: whenever a checklist item is completed (game mode or not), the screen switches to the checklist page
+     with that item and plays the check-off animation there, then returns to what it was showing. This interrupts a
+     game replay. Several check-offs play one after another.
    - Game mode: from 3 hours before a hockey game's start time (title has "vs", "versus" or "@") until its end time,
-     the rotation is only Today's Events -> Look Ahead -> Game Checklists. No game cut-ins, Crew Credits or Plays of the Week.
-     Moves are still saved; they just don't take over the screen. Taken from the time range in the card title.
+     the rotation is Today's Events (1 pass) -> the game's checklist -> Look Ahead. No game cut-ins, Crew Credits or
+     Plays of the Week. Moves are still saved; they just don't take over the screen.
   Optional URL params:
-    passes=3    full passes through Today's Events between break slides
-    board=15    seconds for each Crew Credits slide
+    passes=2    full passes through Today's Events between break slides
+    gpasses=1   the same, during game mode
+    board=10    seconds for each Crew Credits slide
     look=45     seconds for the Look Ahead (split between its two weeks)
     pow=0       min. minutes between Plays of the Week (default 120; pow=0 = off)
+    open=2      checklist seconds per open item        closed=1.5  per completed item
     chime=0.35  check-off chime volume, 0 - 1 (0 = off). Some players block sound until the screen is tapped.
     hold=4      seconds to stay on the game after a replay ends
     page=10     seconds per Today's Events page (passed to events.html)
     gamemode=1  force game mode on (for testing); gamemode=0 = never use game mode on this screen
     pre=180     minutes before the game's start time that game mode begins
-    gpasses=1   passes through Today's Events between Look Ahead / Checklists during game mode
-    checks=30   seconds per Game Checklists page
     debug=1     show what the rotation is doing in the corner
     server=...  only needed if this file is hosted somewhere other than the Pi
 -->
@@ -33,17 +37,18 @@
   html, body { margin:0; height:100%; background:#000; overflow:hidden; }
   iframe { position:absolute; inset:0; width:100%; height:100%; border:0; transition:opacity .6s ease; background:transparent; }
   iframe.off { opacity:0; pointer-events:none; }
-  #ev { z-index:1; } #obs { z-index:2; } #lb, #look, #pow, #chk { z-index:3; }
+  #ev { z-index:1; } #obs { z-index:2; } #lb, #look, #pow, #chk { z-index:3; } #cko { z-index:4; }
   #dbg { position:absolute; z-index:9; left:8px; bottom:6px; font:18px monospace; color:#9fe; background:rgba(0,0,0,.65); padding:3px 8px; display:none; white-space:pre; }
 </style>
 </head>
 <body>
-<iframe id="ev" allow="autoplay"></iframe>
+<iframe id="ev"></iframe>
 <iframe id="obs" class="off"></iframe>
-<iframe id="lb" class="off"></iframe>
-<iframe id="look" class="off"></iframe>
-<iframe id="pow" class="off"></iframe>
 <iframe id="chk" class="off"></iframe>
+<iframe id="look" class="off"></iframe>
+<iframe id="lb" class="off"></iframe>
+<iframe id="pow" class="off"></iframe>
+<iframe id="cko" class="off"></iframe>
 <div id="dbg"></div>
 <script>
 // ===== CONFIG: set this when uploading the file to FanConnect (leave '' when served from the Pi) =====
@@ -53,8 +58,9 @@ var SERVER = '';
   'use strict';
   var qs = new URLSearchParams(location.search);
   var server = (qs.get('server') || SERVER || (location.protocol.indexOf('http') === 0 ? location.origin : '')).replace(/\/+$/, '');
-  var PASSES = Math.max(1, +(qs.get('passes') || 3));
-  var BOARD_S = Math.max(3, +(qs.get('board') || 15));
+  var PASSES = Math.max(1, +(qs.get('passes') || 2));
+  var GPASSES = Math.max(1, +(qs.get('gpasses') || 1));
+  var BOARD_S = Math.max(3, +(qs.get('board') || 10));
   var LOOK_S = Math.max(6, +(qs.get('look') || 45));
   var POW_MIN = qs.get('pow') != null ? Math.max(0, +qs.get('pow') || 0) : 120;   // minutes between Plays of the Week; 0 = off
     var POW_KEY = 'lw_tv_last_pow';
@@ -65,39 +71,43 @@ var SERVER = '';
   var DEBUG = qs.get('debug') === '1';
   var GM_PARAM = qs.get('gamemode');                   // '1' force on, '0' off, otherwise automatic
   var PRE_MIN = qs.get('pre') != null ? Math.max(0, +qs.get('pre') || 0) : 180;
-  var GPASSES = Math.max(1, +(qs.get('gpasses') || 1));
-  var CHECK_S = Math.max(5, +(qs.get('checks') || 30));
+  var CHIME = (function () { var v = parseFloat(qs.get('chime')); return isFinite(v) ? Math.max(0, Math.min(1, v)) : 0.35; })();
+  var CHIME_QUIET_MS = 30000;  // a new run of check-offs chimes only after this much quiet
   var WAIT_MS = 20000;         // after a move, how long to wait for the replay to start before giving up
-  var READY_MS = 20000;        // a break slide that isn't ready by then is skipped
+  var READY_MS = 20000;        // a slide (or check-off) that isn't ready by then is skipped
   var $ = function (s) { return document.getElementById(s); };
   var sq = qs.get('server') ? '&server=' + encodeURIComponent(server) : '';
-  // Break slides, in order. Each page tells us 'ready' (show it), 'done' (next), or 'none' (nothing to show, skip).
-  var SEGMENTS = [
-    { id: 'lb', url: '/leaders.html?embed=1&boards=all,week,goal&board=' + BOARD_S, max: (BOARD_S * 3 + 30) * 1000 },
-    { id: 'look', url: '/lookahead.html?embed=1&dur=' + LOOK_S, max: (LOOK_S + 30) * 1000 }
-  ];
+  var timing = ['open', 'closed', 'min'].map(function (k) { return qs.get(k) != null ? '&' + k + '=' + encodeURIComponent(qs.get(k)) : ''; }).join('');
+  // Break slides. Each page tells us 'ready' (show it), 'done' (next), or 'none' (nothing to show, skip).
+  // Checklists also sends its total time with 'ready', since that depends on how many items there are.
+  var CHK_SEG = { id: 'chk', max: 120000, url: function () {
+    return '/checklists.html?embed=1' + timing + (gameMode ? '&scope=game' + (gameEv && gameEv.id ? '&event=' + encodeURIComponent(gameEv.id) : '') : '');
+  } };
+  var LOOK_SEG = { id: 'look', url: '/lookahead.html?embed=1&dur=' + LOOK_S, max: (LOOK_S + 30) * 1000 };
+  var LB_SEG = { id: 'lb', url: '/leaders.html?embed=1&boards=all,week,goal&board=' + BOARD_S, max: (BOARD_S * 3 + 30) * 1000 };
   var POW_SEG = { id: 'pow', url: '/pow.html?embed=1', max: 5 * 60000 };   // added to a break only when due (see powDue)
-  var CHK_SEG = { id: 'chk', url: '/checklists.html?embed=1&dur=' + CHECK_S, max: (CHECK_S * 3 + 30) * 1000 };
-  var GAME_IDS = ['look', 'chk'];                      // the only break slides during game mode
+  var ALL_SEGS = [CHK_SEG, LOOK_SEG, LB_SEG, POW_SEG];
+  var GAME_IDS = ['chk', 'look'];                      // the only break slides during game mode
   function breakQueue() {
-    if (gameMode) return [SEGMENTS[1], CHK_SEG];
-    return SEGMENTS.slice().concat(powDue() ? [POW_SEG] : []);
+    if (gameMode) return [CHK_SEG, LOOK_SEG];
+    return [CHK_SEG, LOOK_SEG, LB_SEG].concat(powDue() ? [POW_SEG] : []);
   }
   $('ev').src = server + '/events.html?x=1' + (qs.get('page') ? '&page=' + encodeURIComponent(qs.get('page')) : '') +
-                (qs.get('chime') != null ? '&chime=' + encodeURIComponent(qs.get('chime')) : '') +
                 (DEBUG ? '&debug=1' : '') + sq;
   $('obs').src = server + '/observer.html?replay=0&poll=3' + sq;   // no idle instant replays in the rotation
   var mode = 'events', game = null, counts = null, log = [];
   var gameMode = GM_PARAM === '1', gameEv = null;     // gameEv = the hockey game that turned game mode on
   var passes = 0, brk = null;   // brk = { queue: [segments still to show], cur: segment, shown: bool, timer, hold: finished segment still on screen }
   var visible = null;           // id of the break slide on screen
+  var cko = null, ckoQueue = [], known = null, lastDetect = 0, chimeFor = {};   // check-off moments
   function note(s) {
-    log.unshift(new Date().toLocaleTimeString() + '  ' + s); log = log.slice(0, 5);
+    log.unshift(new Date().toLocaleTimeString() + '  ' + s); log = log.slice(0, 6);
     if (DEBUG) {
       $('dbg').style.display = 'block';
       $('dbg').textContent = 'mode: ' + mode + (gameMode ? ' · GAME MODE' + (gameEv ? ' (' + gameEv.name + ')' : '') : '') +
                              ' · passes ' + passes + '/' + (gameMode ? GPASSES : PASSES) +
                              (brk ? ' · break: ' + (brk.cur ? brk.cur.id : '-') + ' then ' + brk.queue.map(function (s) { return s.id; }).join(',') : '') +
+                             (cko || ckoQueue.length ? ' · check-offs: ' + (cko ? cko.ids.length + ' playing' : '') + (ckoQueue.length ? ' +' + ckoQueue.length + ' waiting' : '') : '') +
                              '\n' + log.join('\n');
     }
   }
@@ -105,7 +115,60 @@ var SERVER = '';
     var prev = mode; mode = m;
     if (m !== prev) note(prev + ' -> ' + m + (why ? ' (' + why + ')' : ''));
     $('obs').classList.toggle('off', m !== 'game');
-    SEGMENTS.concat([POW_SEG, CHK_SEG]).forEach(function (s) { $(s.id).classList.toggle('off', !(m === 'break' && visible === s.id)); });
+    $('cko').classList.toggle('off', m !== 'cko');
+    ALL_SEGS.forEach(function (s) { $(s.id).classList.toggle('off', !(m === 'break' && visible === s.id)); });
+  }
+  function toEvents(type) { try { $('ev').contentWindow.postMessage({ loadin: type }, '*'); } catch (e) {} }
+  // ---------------- chime (played here so one tap on the screen unlocks sound for good) ----------------
+  var actx = null, chimeWave = null;
+  function audio() {
+    if (!actx) { var AC = window.AudioContext || window.webkitAudioContext; if (AC) { try { actx = new AC(); } catch (e) {} } }
+    return actx;
+  }
+  function unlock() { var a = audio(); if (a && a.state === 'suspended') a.resume(); }
+  ['pointerdown', 'keydown', 'touchstart'].forEach(function (t) { window.addEventListener(t, unlock, { passive: true }); });
+  // taps land on the pages inside the frames, so listen there too (same server, so this is allowed)
+  Array.prototype.forEach.call(document.querySelectorAll('iframe'), function (f) {
+    f.addEventListener('load', function () {
+      try { ['pointerdown', 'keydown', 'touchstart'].forEach(function (t) { f.contentWindow.addEventListener(t, unlock, { passive: true }); }); } catch (e) {}
+    });
+  });
+  function playChime() {
+    if (!CHIME) return;
+    var a = audio(); if (!a) return;
+    try {
+      if (a.state === 'suspended') a.resume();
+      // "Unlock" fanfare: quick G-C-E rise into a ringing C major chord. Half bell tone, half 8-bit square.
+      if (!chimeWave) {
+        var n = 16, re = new Float32Array(n), im = new Float32Array(n);
+        im[1] = 0.55; im[2] = 0.275; im[3] = 0.1375;                                // bell partials
+        for (var k = 1; k < n; k += 2) im[k] += 0.45 * 1.1 * 4 / (Math.PI * k);   // square partials
+        chimeWave = a.createPeriodicWave(re, im);
+      }
+      var out = a.createGain(); out.gain.value = CHIME * 0.32; out.connect(a.destination);
+      [[0.10, 0.12], [0.15, 0.06]].forEach(function (e) {                          // short room echo
+        var d = a.createDelay(0.3), g = a.createGain(); d.delayTime.value = e[0]; g.gain.value = e[1];
+        out.connect(d); d.connect(g); g.connect(a.destination);
+      });
+      var t0 = a.currentTime + 0.02;
+      function tone(freq, at, dur, amp, decay, vib) {
+        var t = t0 + at, o = a.createOscillator(), g = a.createGain();
+        o.setPeriodicWave(chimeWave); o.frequency.value = freq;
+        if (vib) {                                                                  // slight shimmer on the held chord
+          var lfo = a.createOscillator(), lg = a.createGain();
+          lfo.frequency.value = 6; lg.gain.setValueAtTime(0, t); lg.gain.linearRampToValueAtTime(freq * vib, t + 0.15);
+          lfo.connect(lg); lg.connect(o.frequency); lfo.start(t); lfo.stop(t + dur);
+        }
+        g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(amp, t + 0.006);
+        g.gain.setTargetAtTime(0, t + 0.006, decay);
+        g.gain.setValueAtTime(amp * Math.exp(-(dur - 0.026) / decay), t + dur - 0.02);   // fade from the note's actual level
+        g.gain.linearRampToValueAtTime(0, t + dur);
+        o.connect(g); g.connect(out); o.start(t); o.stop(t + dur + 0.01);
+      }
+      [392.0, 523.25, 659.25].forEach(function (f, i) { tone(f, i * 0.08, 0.14, 0.30, 0.09, 0); });   // G4 C5 E5
+      [[1046.5, 0.36], [783.99, 0.24], [659.25, 0.20]].forEach(function (c) { tone(c[0], 0.24, 0.76, c[1], 0.32, 0.004); });  // C6 chord
+      window.__lwChimes = (window.__lwChimes || 0) + 1;
+    } catch (e) {}
   }
   // ---------------- break slides ----------------
   function startBreak() {
@@ -116,12 +179,12 @@ var SERVER = '';
   }
   function nextSegment() {
     if (!brk) return;
-    if (game) return;                                   // the replay finishing will call this again
+    if (game || (cko && cko.shown)) return;             // the replay / check-off finishing will call this again
     var seg = brk.queue.shift();
     if (!seg) { endBreak(); return; }
     brk.cur = seg; brk.shown = false;
     note('loading ' + seg.id);
-    $(seg.id).src = server + seg.url + sq + '&v=' + Date.now();
+    $(seg.id).src = server + (typeof seg.url === 'function' ? seg.url() : seg.url) + sq + '&v=' + Date.now();
     clearTimeout(brk.timer);
     brk.timer = setTimeout(function () { finishSegment(seg, brk && brk.shown ? 'time limit' : 'not ready'); }, READY_MS);
   }
@@ -147,9 +210,9 @@ var SERVER = '';
     passes = 0;
     visible = null;
     setMode('events', 'break finished');
-    try { $('ev').contentWindow.postMessage({ loadin: 'restart' }, '*'); } catch (e) {}   // start again from the first event
+    toEvents('restart');                                // start again from the first event
   }
-  // A move during the break: stop the current slide and put it back at the front of the line.
+  // A move or check-off during the break: stop the current slide and put it back at the front of the line.
   function pauseBreak() {
     if (!brk) return;
     if (!brk.cur) { dropHold(); visible = null; return; }
@@ -161,6 +224,54 @@ var SERVER = '';
     dropHold(); visible = null;
     note('break paused at ' + seg.id);
   }
+  // ---------------- check-off moments ----------------
+  function startCheckoff() {
+    if (cko || !ckoQueue.length) return;
+    var ids = ckoQueue.splice(0, ckoQueue.length);
+    cko = { ids: ids, shown: false, timer: null };
+    note('check-off: loading ' + ids.length + ' item' + (ids.length === 1 ? '' : 's'));
+    $('cko').src = server + '/checklists.html?embed=1&check=' + ids.map(encodeURIComponent).join(',') + timing + sq + '&v=' + Date.now();
+    cko.timer = setTimeout(function () { endCheckoff('not ready'); }, READY_MS);
+  }
+  function endCheckoff(why) {
+    if (!cko) return;
+    var was = cko; cko = null;
+    clearTimeout(was.timer);
+    was.ids.forEach(function (id) { delete chimeFor[id]; });
+    note('check-off finished (' + why + ')');
+    if (was.shown) {
+      setMode('events', 'check-off finished');
+      toEvents('resume');
+      setTimeout(function () { if (!cko) $('cko').src = 'about:blank'; }, 700);
+    } else $('cko').src = 'about:blank';
+    if (ckoQueue.length) { startCheckoff(); if (!brk || brk.cur) return; }
+    if (brk && !brk.cur) nextSegment();                 // pick the break back up where it left off
+  }
+  function showCheckoff() {
+    cko.shown = true;
+    clearTimeout(cko.timer);
+    cko.timer = setTimeout(function () { endCheckoff('time limit'); }, cko.ids.length * 15000 + 20000);
+    if (game) { game = null; note('replay interrupted for check-off'); }
+    pauseBreak();
+    toEvents('pause');
+    setMode('cko', 'check-off');
+  }
+  // newly completed items (not on the first load; items missing from a thin refresh are ignored)
+  function detectCheckoffs(events) {
+    var now = {}, found = [];
+    events.forEach(function (e) { (e.checklists || []).forEach(function (c) { (c.items || []).forEach(function (i) {
+      now[i.id] = !!i.done;
+      if (known && i.done && known[i.id] === false && ckoQueue.indexOf(i.id) < 0 && !(cko && cko.ids.indexOf(i.id) >= 0)) {
+        ckoQueue.push(i.id); found.push(i.id);
+      }
+    }); }); });
+    known = Object.assign(known || {}, now);
+    if (!found.length) return;
+    if (Date.now() - lastDetect >= CHIME_QUIET_MS) chimeFor[found[0]] = 1;   // only the first of a run chimes
+    lastDetect = Date.now();
+    note('checked off: ' + found.length);
+    startCheckoff();
+  }
   window.addEventListener('message', function (e) {
     var d = e.data;
     if (!d || !d.loadin) return;
@@ -171,13 +282,21 @@ var SERVER = '';
       if (passes >= (gameMode ? GPASSES : PASSES)) startBreak();
       return;
     }
+    if (d.loadin === 'cko') {
+      if (!cko || e.source !== $('cko').contentWindow) return;
+      if (d.state === 'ready') showCheckoff();
+      else if (d.state === 'item') { if (chimeFor[d.id]) { delete chimeFor[d.id]; playChime(); } }
+      else if (d.state === 'done' || d.state === 'none') endCheckoff(d.state === 'none' ? 'nothing to show' : 'done');
+      return;
+    }
     var seg = brk && brk.cur && brk.cur.id === d.loadin ? brk.cur : null;
     if (!seg) return;
     if (d.state === 'ready') {
+      if (cko && cko.shown) return;
       brk.shown = true;
       if (seg.id === 'pow') markPow();   // start the 2-hour clock once it is actually on screen
       clearTimeout(brk.timer);
-      brk.timer = setTimeout(function () { finishSegment(seg, 'time limit'); }, seg.max);
+      brk.timer = setTimeout(function () { finishSegment(seg, 'time limit'); }, d.ms ? d.ms + 30000 : seg.max);
       var held = brk.hold; brk.hold = null;
       visible = seg.id;
       setMode('break', seg.id + ' ready');
@@ -196,6 +315,7 @@ var SERVER = '';
   }
   function onMove(why) {
     if (gameMode && !game) { note('move detected: ' + why + ' (game mode: no cut-in)'); return; }
+    if (cko) { note('move detected: ' + why + ' (check-off: no cut-in)'); return; }
     note('move detected: ' + why);
     if (!game) game = { since: Date.now(), shown: false, quiet: 0 };
   }
@@ -203,6 +323,7 @@ var SERVER = '';
     if (!game) return;
     var r = replaying(), now = Date.now();
     if (!game.shown) {
+      if (cko && cko.shown) return;
       if (r === true || (r === null && now - game.since > 2500)) {
         game.shown = true;
         pauseBreak();
@@ -250,21 +371,23 @@ var SERVER = '';
   function isGame(e) { return e && e.theme === 'hockey' && /\b(vs\.?|versus|@)\s/i.test(e.name || ''); }
   function setGameMode(on, ev) {
     gameEv = on ? ev : null;
-    CHK_SEG.url = '/checklists.html?embed=1&dur=' + CHECK_S + (ev && ev.id ? '&event=' + encodeURIComponent(ev.id) : '');
     if (on === gameMode) return;
     gameMode = on;
     note('game mode ' + (on ? 'ON' + (ev ? ': ' + ev.name : '') : 'off'));
     passes = 0;
     // a break already running keeps its current slide; what's left in line follows the new mode
-    if (brk) brk.queue = on ? brk.queue.filter(function (s) { return GAME_IDS.indexOf(s.id) >= 0; })
-                            : brk.queue.filter(function (s) { return s.id !== 'chk'; });
+    if (brk && on) brk.queue = brk.queue.filter(function (s) { return GAME_IDS.indexOf(s.id) >= 0; });
   }
-  function checkGameMode() {
-    if (GM_PARAM === '0') return;
+  // One look at today's events every 15 seconds: game mode, and newly completed checklist items.
+  var lastGM = 0;
+  function poll() {
     fetch(server + '/api/work/events', { cache: 'no-store' })
       .then(function (r) { return r.json(); })
       .then(function (res) {
-        if (!res || !res.ok || !Array.isArray(res.events)) return;      // bad refresh: keep the current mode
+        if (!res || !res.ok || !Array.isArray(res.events)) return;      // bad refresh: change nothing
+        detectCheckoffs(res.events);
+        if (GM_PARAM === '0' || Date.now() - lastGM < 55000) return;
+        lastGM = Date.now();
         var d = new Date(), now = d.getHours() * 60 + d.getMinutes();
         var on = res.events.filter(function (e) { var w = isGame(e) && gameWindow(e); return w && now >= w.from && now <= w.to; })[0];
         if (GM_PARAM === '1') setGameMode(true, on || res.events.filter(isGame)[0] || null);
@@ -272,8 +395,10 @@ var SERVER = '';
       })
       .catch(function () {});
   }
-  checkGameMode();
-  setInterval(checkGameMode, 60000);
+  poll();
+  setInterval(poll, 15000);
+  window.__lwtv = function () { return { mode: mode, gameMode: gameMode, passes: passes, brk: brk && { cur: brk.cur && brk.cur.id, queue: brk.queue.map(function (s) { return s.id; }) },
+                                         cko: cko && { ids: cko.ids, shown: cko.shown }, waiting: ckoQueue.slice(), log: log.slice() }; };
   note('started');
   setTimeout(function () { location.reload(); }, 12 * 3600 * 1000);
 })();

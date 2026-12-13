@@ -3,17 +3,23 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=1920, height=1080">
-<title>Load-In Wars · Game Checklists</title>
+<title>Load-In Wars · Checklists</title>
 <!--
-  Game Checklists: every checklist on today's hockey game card, on one screen.
-   1) Point a display at the Pi directly:   http://<pi-ip>:8090/checklists.html   (refreshes every 15 seconds)
-   2) tv.html loads it with ?embed=1 during game mode, then it tells tv.html it's done.
-  Which event: ?event=<card id> if given, otherwise today's hockey game (title has "vs", "versus" or "@").
+  Checklists for today's events, plus the check-off animation.
+   1) Point a display at the Pi directly:   http://<pi-ip>:8090/checklists.html
+      Rotates through the pages, refreshes every 15 seconds, and plays the check-off animation itself.
+   2) tv.html loads it with ?embed=1 for the Checklists slide, and with ?embed=1&check=<item ids> for check-off moments.
+  Pages, in start-time order:
+    - A card with more than 10 checklist items gets its own page (more pages only if it can't fit at a readable size).
+    - Cards with 10 or fewer share a page as tiles. A tile never splits; several checklists on one card show as
+      labeled sections inside the tile.
+  Each page stays up 2 seconds per open item + 1.5 seconds per completed item (at least 5 seconds).
   Optional URL params:
-    dur=30      seconds per page (only splits into pages if everything can't fit at a readable size)
+    scope=game  only today's hockey game (title has "vs", "versus" or "@"), always as its own page(s)
+    event=<id>  only this card, as its own page(s)
+    open=2      seconds per open item          closed=1.5  seconds per completed item       min=5  minimum seconds per page
+    chime=0.35  check-off chime volume when opened on its own, 0 - 1 (inside tv.html the TV plays the chime)
     server=...  only needed if this file is hosted somewhere other than the Pi
-  Fitting: columns (3-6) and text size are picked automatically, largest text first. If it still won't fit at the
-  minimum size, completed items fold into a "✓ N done" line; if even that won't fit, it continues on a second page.
 -->
 <style>
   html, body { margin:0; height:100%; background:#000; overflow:hidden; }
@@ -22,54 +28,90 @@
     --grain: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='240' height='240'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.95' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 .10 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
     --sheen: linear-gradient(180deg, rgba(255,255,255,.10) 0%, rgba(255,255,255,0) 45%, rgba(0,0,0,.14) 100%);
   }
-  #tv { position:absolute; left:0; top:0; width:1920px; height:1080px; transform-origin:0 0; overflow:hidden;
+  #tv { --acc:#7b3fe4; --base:#2c1466; --tabfg:#fff;          /* default = purple; page theme set from code */
+        position:absolute; left:0; top:0; width:1920px; height:1080px; transform-origin:0 0; overflow:hidden;
         background-color:#17191d;
         background-image:
           url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='300' height='300'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 .22 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>"),
           radial-gradient(ellipse at 30% 20%, #23262c 0%, #121316 75%); }
+  #tv.hockey,   .tile.hockey   { --acc:#0c6de9; --base:#0b2c7d; --tabfg:#fff; }
+  #tv.sparkman, .tile.sparkman { --acc:#1fb04c; --base:#0e4421; --tabfg:#fff; }
+  #tv.concert,  .tile.concert  { --acc:#f5c400; --base:#4a3a00; --tabfg:#1a1500; }
   #tab { position:absolute; top:0; left:50%; transform:translateX(-50%); height:96px; min-width:900px; max-width:1500px; z-index:2; white-space:nowrap;
          border-radius:0 0 48px 48px; padding:0 60px; box-sizing:border-box; overflow:hidden;
-         background: var(--grain), var(--sheen), #0c6de9; color:#fff;
+         background: var(--grain), var(--sheen), var(--acc); color:var(--tabfg);
          box-shadow: inset 0 -3px 0 rgba(0,0,0,.18), 0 6px 18px rgba(0,0,0,.35);
          display:flex; flex-direction:column; align-items:center; justify-content:center; }
   #tab .t { font-size:52px; font-weight:700; text-transform:uppercase; letter-spacing:1px; line-height:1; }
-  #tab .s { font-size:22px; font-weight:600; letter-spacing:2px; text-transform:uppercase; opacity:.85; margin-top:5px; }
-  /* overall progress */
+  #tab .s { font-size:22px; font-weight:600; letter-spacing:2px; text-transform:uppercase; opacity:.85; margin-top:5px; overflow:hidden; text-overflow:ellipsis; max-width:100%; }
+  /* overall progress for the page */
   #prog { position:absolute; left:36px; right:36px; top:114px; height:40px; border-radius:20px; overflow:hidden;
           background:rgba(255,255,255,.07); box-shadow: inset 0 0 0 2px #2a2e36; }
   #bar { position:absolute; left:0; top:0; bottom:0; width:0; background: var(--sheen), #1e9e4a; transition:width .8s ease; }
   #progT { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:24px; font-weight:700;
            text-shadow:0 2px 3px rgba(0,0,0,.5); letter-spacing:1px; }
-  /* checklists flow down each column, then into the next */
   #cols { position:absolute; left:36px; right:36px; top:172px; bottom:54px; column-gap:22px; column-fill:auto; overflow:hidden; }
+  #cols.shared { column-fill:balance; }
+  /* ----- one card's own page: checklists flow down each column, then into the next ----- */
   .cl { margin-bottom:.7em; }
   .lead { break-inside:avoid; -webkit-column-break-inside:avoid; }      /* header always stays with its first item */
   .hd { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline; column-gap:.5em; border-radius:10px; padding:.28em .5em .3em .6em;
-        margin-bottom:.25em; background: var(--grain), var(--sheen), #0b2c7d; box-shadow: inset 5px 0 0 #0c6de9;
+        margin-bottom:.25em; background: var(--grain), var(--sheen), var(--base); box-shadow: inset 5px 0 0 var(--acc);
         font-size:1.08em; font-weight:700; line-height:1.15; }
   .hd .n { overflow-wrap:break-word; min-width:0; max-width:100%; text-transform:uppercase; }   /* count drops below a long name instead of splitting a word */
-  .hd .c { flex:none; margin-left:auto; font-weight:800; color:#9fc4ff; }
-  .hd.full { box-shadow: inset 5px 0 0 #1fb04c; } .hd.full .c { color:#7dff9a; }
-  .it { display:flex; align-items:flex-start; line-height:1.25; padding:.12em .2em .12em .3em; break-inside:avoid; -webkit-column-break-inside:avoid; }
+  .c { flex:none; margin-left:auto; font-weight:800; color:#9fc4ff; }
+  .full > .c { color:#7dff9a !important; }
+  .hd.full { box-shadow: inset 5px 0 0 #1fb04c; }
+  .it { display:flex; align-items:flex-start; line-height:1.25; padding:.12em .2em .12em .3em; border-radius:.3em; break-inside:avoid; -webkit-column-break-inside:avoid; }
   .it .bx { flex:none; width:.8em; height:.8em; border:.12em solid #e8ecf4; border-radius:.14em; box-sizing:border-box; margin:.2em .45em 0 0;
             font-size:1em; line-height:.6em; text-align:center; font-weight:800; }
   .it .tx { flex:1; min-width:0; overflow-wrap:anywhere; font-weight:600; }
   .it.done .bx { border-color:#4d566a; color:#7dff9a; background:rgba(31,176,76,.18); }
   .it.done .tx { color:#6f788c; font-weight:400; }
   .fold { color:#7dff9a; font-weight:700; padding:.12em .3em; opacity:.85; }
+  /* ----- shared page: one tile per small card ----- */
+  .tile { break-inside:avoid; -webkit-column-break-inside:avoid; display:inline-block; width:100%; box-sizing:border-box;
+          margin-bottom:.7em; border-radius:16px; overflow:hidden; background:rgba(255,255,255,.045); box-shadow: inset 0 0 0 2px #2a2e36; }
+  .th { display:flex; flex-wrap:wrap; align-items:baseline; column-gap:.5em; padding:.35em .6em .4em .7em;
+        background: var(--grain), var(--sheen), var(--base); box-shadow: inset 6px 0 0 var(--acc); }
+  .th .n { font-size:1.1em; font-weight:700; line-height:1.15; text-transform:uppercase; overflow-wrap:break-word; min-width:0; max-width:100%; }
+  .th .c { font-size:1.1em; }
+  .th .tm { flex-basis:100%; font-size:.72em; font-weight:600; letter-spacing:1px; opacity:.8; }
+  .th.full { box-shadow: inset 6px 0 0 #1fb04c; }
+  .tb { padding:.3em .4em .4em; }
+  .sub { display:flex; align-items:baseline; column-gap:.5em; font-size:.78em; font-weight:700; letter-spacing:1px; text-transform:uppercase;
+         color:#c9d2e3; border-bottom:2px solid #2f3440; padding:.35em .3em .15em; margin-bottom:.15em; }
+  .sub:first-child { padding-top:.1em; }
+  .sub .c { font-size:1em; }
+  /* ----- page dots, messages ----- */
   #pg { position:absolute; bottom:14px; left:36px; display:flex; gap:10px; align-items:center; font-size:22px; color:#9aa3b5; }
   #pg i { width:22px; height:22px; border-radius:50%; background:#3a3f4a; display:block; }
-  #pg i.on { background:#0c6de9; }
+  #pg i.on { background:var(--acc); }
   #msg { position:absolute; left:0; right:0; top:480px; text-align:center; font-size:48px; color:#9aa3b5; display:none; }
+  /* ----- check-off moment: drop-down banner + the item checking itself off ----- */
+  #drop { position:absolute; z-index:20; left:50%; width:1500px; margin-left:-750px; top:0; transform:translateY(-110%); transition:transform .55s cubic-bezier(.2,.9,.3,1.2);
+          background: var(--grain), var(--sheen), #1e9e4a; color:#fff; border-radius:0 0 40px 40px; padding:14px 40px 18px; box-sizing:border-box;
+          box-shadow:0 12px 40px rgba(0,0,0,.55); text-align:center; }
+  #drop.show { transform:translateY(0); }
+  #drop .k { font-size:30px; font-weight:700; letter-spacing:4px; opacity:.85; }
+  #drop .m { font-size:44px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #drop .cc { font-size:34px; font-weight:700; color:#d9ffe4; }
+  #drop .cc:empty { display:none; }
+  .it.hot { box-shadow: inset 0 0 0 .1em #7dff9a; }
+  .it.flash { animation:flash 2.4s ease; }
+  @keyframes flash { 0%{background:rgba(46,204,113,0)} 15%{background:rgba(46,204,113,.6)} 100%{background:rgba(46,204,113,0)} }
+  .it.pop .bx { animation:pop .7s ease; }
+  @keyframes pop { 0%{transform:scale(1)} 45%{transform:scale(1.7); background:#2ecc71; border-color:#1f7a3a; color:#fff} 100%{transform:scale(1)} }
 </style>
 </head>
 <body>
 <div id="tv">
-  <div id="tab"><div class="t">Game Checklists</div><div class="s" id="tabS"></div></div>
+  <div id="tab"><div class="t" id="tabT">Event Checklists</div><div class="s" id="tabS"></div></div>
   <div id="prog"><div id="bar"></div><div id="progT"></div></div>
   <div id="cols"></div>
   <div id="pg"></div>
   <div id="msg"></div>
+  <div id="drop"><div class="k">✓ TASK COMPLETED</div><div class="m" id="dropMsg"></div><div class="cc" id="dropCC"></div></div>
 </div>
 <script>
 // ===== CONFIG: set this when uploading the file to FanConnect (leave '' when served from the Pi) =====
@@ -80,11 +122,22 @@ var SERVER = '';
   var qs = new URLSearchParams(location.search);
   var server = (qs.get('server') || SERVER || (location.protocol.indexOf('http') === 0 ? location.origin : '')).replace(/\/+$/, '');
   var EMBED = qs.get('embed') === '1';
+  var CHECK = (qs.get('check') || '').split(',').filter(Boolean);    // tv.html: play these check-off moments, then report done
+  var GAME = qs.get('scope') === 'game';
   var EVENT_ID = qs.get('event') || '';
-  var PAGE_MS = Math.max(5, +(qs.get('dur') || 30)) * 1000;
-  var MAX_FONT = 34, MIN_FONT = 20, COLS = [3, 4, 5, 6];
+  function num(k, d, lo, hi) { var v = parseFloat(qs.get(k)); return isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d; }
+  var OPEN_S = num('open', 2, 0, 60), DONE_S = num('closed', 1.5, 0, 60), MIN_S = num('min', 5, 0, 600);
+  var ANIM_MS = num('anim', 10, 2, 60) * 1000;   // how long each check-off moment holds the screen
+  var CHIME = num('chime', 0.35, 0, 1);
+  var CHIME_QUIET_MS = 30000;                    // a new run of check-offs chimes only after this much quiet
+  var SMALL = 10;                                // this many items or fewer: shares a page
+  var MAX_FONT = 34, MIN_FONT = 20, COLS = [3, 4, 5, 6], TCOLS = [3, 4, 5];
   var $ = function (s) { return document.getElementById(s); };
-  function tell(state) { if (EMBED && window.parent !== window) window.parent.postMessage({ loadin: 'chk', state: state }, '*'); }
+  function tell(name, state, extra) {
+    if (!EMBED || window.parent === window) return;
+    var m = { loadin: name, state: state }; for (var k in extra || {}) m[k] = extra[k];
+    window.parent.postMessage(m, '*');
+  }
   function fit() {
     var s = Math.min(window.innerWidth / 1920, window.innerHeight / 1080), tv = $('tv');
     tv.style.transform = 'scale(' + s + ')';
@@ -93,7 +146,7 @@ var SERVER = '';
   }
   window.addEventListener('resize', fit); fit();
   function msg(t) { $('msg').style.display = t ? 'block' : 'none'; $('msg').textContent = t || ''; }
-  if (!server) { msg('Set the server address'); tell('none'); return; }
+  if (!server) { msg('Set the server address'); tell(CHECK.length ? 'cko' : 'chk', 'none'); return; }
   (function () {
     var w = { Regular: 400, Medium: 500, SemiBold: 600, Bold: 700, ExtraBold: 800 }, css = '';
     Object.keys(w).forEach(function (n) {
@@ -104,63 +157,95 @@ var SERVER = '';
     var st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
   })();
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
-
-  // ---- which event: ?event=, else today's hockey game (a real game, not a skate or practice) ----
+  function clock(ts) { return new Date(ts * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).toLowerCase().replace(/\s/g, ''); }
+  // ---- items waiting for their check-off moment stay unchecked until it plays ----
+  var pending = {};
+  function dn(i) { return !!i.done && !pending[i.id]; }
+  function lists(e) { return (e.checklists || []).filter(function (cl) { return cl.items && cl.items.length; }); }
+  function itemsOf(e) { var a = []; lists(e).forEach(function (cl) { a = a.concat(cl.items); }); return a; }
+  function clKey(e, cl, i) { return cl.id || (e.id + ':' + i + ':' + cl.name); }
+  // ---- which events ----
   function isGame(e) { return e && e.theme === 'hockey' && /\b(vs\.?|versus|@)\s/i.test(e.name || ''); }
-  function pick(events) {
-    if (EVENT_ID) return events.filter(function (e) { return e.id === EVENT_ID; })[0] || null;
-    return events.filter(isGame)[0] || null;
+  function startMin(e) {
+    var m = String(e.range || '').match(/^\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)/i);
+    return m ? (+m[1] % 12) * 60 + (+m[2] || 0) + (m[3].toLowerCase() === 'pm' ? 720 : 0) : 24 * 60;
   }
-
-  // ---- layout ----
+  var DEDICATED = GAME || !!EVENT_ID;            // single-card views always use the card layout
+  function scoped(events) {
+    var list = events.filter(function (e) { return itemsOf(e).length; });
+    if (EVENT_ID) list = list.filter(function (e) { return e.id === EVENT_ID; });
+    else if (GAME) list = list.filter(isGame).slice(0, 1);
+    return list.map(function (e, i) { return { e: e, i: i }; })
+               .sort(function (a, b) { return startMin(a.e) - startMin(b.e) || a.i - b.i; })
+               .map(function (x) { return x.e; });
+  }
+  // ================= layout =================
   var cols = $('cols');
-  // sections: [{ cl, items, cont, fold }]
+  function itemHtml(it) {
+    var d = dn(it);
+    return '<div class="it' + (d ? ' done' : '') + '" data-id="' + esc(it.id) + '"><span class="bx">' + (d ? '✓' : '') +
+           '</span><span class="tx">' + esc(it.name) + '</span></div>';
+  }
+  function countHtml(key, items) {
+    var d = items.filter(dn).length;
+    return '<span class="c" data-k="' + esc(key) + '">' + d + '/' + items.length + '</span>';
+  }
+  // --- card page sections: [{ e, cl, key, items, cont, fold }] ---
   function sectionHtml(s) {
-    var done = s.cl.items.filter(function (i) { return i.done; }).length, total = s.cl.items.length;
-    var hd = '<div class="hd' + (total && done >= total ? ' full' : '') + '"><span class="n">' + esc(s.cl.name) + (s.cont ? ' (cont.)' : '') +
-             '</span><span class="c">' + done + '/' + total + '</span></div>';
+    var full = s.cl.items.length && s.cl.items.every(dn);
+    var hd = '<div class="hd' + (full ? ' full' : '') + '"><span class="n">' + esc(s.cl.name) + (s.cont ? ' (cont.)' : '') + '</span>' +
+             countHtml(s.key, s.cl.items) + '</div>';
     var items = s.items, foldN = 0;
-    if (s.fold) { foldN = items.filter(function (i) { return i.done; }).length; items = items.filter(function (i) { return !i.done; }); }
-    var rows = items.map(function (it) {
-      return '<div class="it' + (it.done ? ' done' : '') + '"><span class="bx">' + (it.done ? '✓' : '') + '</span><span class="tx">' + esc(it.name) + '</span></div>';
-    });
+    if (s.fold) { foldN = items.filter(dn).length; items = items.filter(function (i) { return !dn(i); }); }
+    var rows = items.map(itemHtml);
     if (foldN) rows.unshift('<div class="fold">✓ ' + foldN + ' done</div>');
     if (!rows.length) rows.push('<div class="fold">✓ All done</div>');
     return '<div class="cl"><div class="lead">' + hd + rows[0] + '</div>' + rows.slice(1).join('') + '</div>';
   }
-  function layout(secs, font, n) {
+  // --- shared page tile ---
+  function tileHtml(e) {
+    var ls = lists(e), all = itemsOf(e), multi = ls.length > 1;
+    var h = '<div class="tile ' + esc(e.theme || '') + '"><div class="th' + (all.every(dn) ? ' full' : '') + '"><span class="n">' + esc(e.name) +
+            '</span>' + countHtml('ev:' + e.id, all) + (e.range ? '<span class="tm">' + esc(e.range) + '</span>' : '') + '</div><div class="tb">';
+    ls.forEach(function (cl, i) {
+      if (multi) h += '<div class="sub' + (cl.items.every(dn) ? ' full' : '') + '"><span>' + esc(cl.name) + '</span>' + countHtml(clKey(e, cl, i), cl.items) + '</div>';
+      cl.items.forEach(function (it) { h += itemHtml(it); });
+    });
+    return h + '</div></div>';
+  }
+  function pageHtml(p) { return p.kind === 'card' ? p.secs.map(sectionHtml).join('') : p.evs.map(tileHtml).join(''); }
+  function layout(p, font, n) {
+    cols.className = p.kind;
     cols.style.fontSize = font + 'px';
     cols.style.columnCount = n; cols.style.webkitColumnCount = n;
-    cols.innerHTML = secs.map(sectionHtml).join('');
+    cols.innerHTML = pageHtml(p);
     return cols.scrollWidth <= cols.clientWidth + 1 && cols.scrollHeight <= cols.clientHeight + 1;
   }
-  function bestFit(secs) {               // largest text that fits; fewest columns at that size
+  function bestFit(p) {                 // largest text that fits; fewest columns at that size
+    var cs = p.kind === 'card' ? COLS : TCOLS;
     for (var f = MAX_FONT; f >= MIN_FONT; f -= 2)
-      for (var c = 0; c < COLS.length; c++) if (layout(secs, f, COLS[c])) return { font: f, cols: COLS[c] };
+      for (var c = 0; c < cs.length; c++) if (layout(p, f, cs[c])) return { font: f, cols: cs[c] };
     return null;
   }
-  function sectionsFor(ev, fold) {
-    return ev.checklists.filter(function (cl) { return cl.items && cl.items.length; })
-                        .map(function (cl) { return { cl: cl, items: cl.items, cont: false, fold: fold }; });
+  function sectionsFor(e, fold) {
+    return lists(e).map(function (cl, i) { return { e: e, cl: cl, key: clKey(e, cl, i), items: cl.items, cont: false, fold: fold }; });
   }
-  // Split into pages at the minimum size (completed items folded). Breaks between items; a split list continues as "(cont.)".
-  function paginate(ev) {
+  // A big card at the minimum size, completed items folded. Breaks between items; a split list continues as "(cont.)".
+  function paginateCard(e) {
     var flat = [];
-    sectionsFor(ev, true).forEach(function (s) {
-      var open = s.items.filter(function (i) { return !i.done; });
-      var doneItems = s.items.filter(function (i) { return i.done; });
-      // keep the folded "done" count with the first page of that list
-      flat.push({ cl: s.cl, items: doneItems.concat(open.length ? [open[0]] : []) });
-      open.slice(1).forEach(function (it) { flat.push({ cl: s.cl, items: [it] }); });
+    sectionsFor(e, true).forEach(function (s) {
+      var open = s.items.filter(function (i) { return !dn(i); }), doneItems = s.items.filter(dn);
+      flat.push({ s: s, items: doneItems.concat(open.length ? [open[0]] : []) });
+      open.slice(1).forEach(function (it) { flat.push({ s: s, items: [it] }); });
     });
-    function build(chunks) {               // chunks -> sections (merge consecutive pieces of the same list)
+    function build(chunks) {
       var out = [];
       chunks.forEach(function (c) {
         var last = out[out.length - 1];
-        if (last && last.cl === c.cl) last.items = last.items.concat(c.items);
-        else out.push({ cl: c.cl, items: c.items.slice(), cont: false, fold: true });
+        if (last && last.key === c.s.key) last.items = last.items.concat(c.items);
+        else out.push({ e: e, cl: c.s.cl, key: c.s.key, items: c.items.slice(), cont: false, fold: true });
       });
-      return out;
+      return { kind: 'card', ev: e, secs: out };
     }
     var pages = [], cur = [], maxCols = COLS[COLS.length - 1];
     for (var i = 0; i < flat.length; i++) {
@@ -169,31 +254,79 @@ var SERVER = '';
       else cur = trial;
     }
     if (cur.length) pages.push(build(cur));
-    // a list is "(cont.)" when an earlier page already showed part of it
     var seen = {};
-    pages.forEach(function (secs) {
-      secs.forEach(function (s) { s.cont = !!seen[s.cl.id || s.cl.name]; });
-      secs.forEach(function (s) { seen[s.cl.id || s.cl.name] = 1; });
+    pages.forEach(function (p) {
+      p.secs.forEach(function (s) { s.cont = !!seen[s.key]; });
+      p.secs.forEach(function (s) { seen[s.key] = 1; });
     });
     return pages;
   }
-  var ev = null, pages = [], pg = 0, fits = [];
-  function plan() {
-    var secs = sectionsFor(ev, false), f = bestFit(secs);
-    if (f) { pages = [secs]; fits = [f]; return; }
-    secs = sectionsFor(ev, true); f = bestFit(secs);
-    if (f) { pages = [secs]; fits = [f]; return; }
-    pages = paginate(ev);
-    fits = pages.map(function (p) { return bestFit(p) || { font: MIN_FONT, cols: COLS[COLS.length - 1] }; });
+  function planCard(e) {
+    var p = { kind: 'card', ev: e, secs: sectionsFor(e, false) }, f = bestFit(p), pages;
+    if (f) { p.fit = f; pages = [p]; }
+    else {
+      p = { kind: 'card', ev: e, secs: sectionsFor(e, true) }; f = bestFit(p);
+      if (f) { p.fit = f; pages = [p]; }
+      else pages = paginateCard(e).map(function (q) { q.fit = bestFit(q) || { font: MIN_FONT, cols: COLS[COLS.length - 1] }; return q; });
+    }
+    pages.forEach(function (q, i) { q.part = i + 1; q.parts = pages.length; q.key = 'c:' + e.id + ':' + (i + 1); });
+    return pages;
+  }
+  function planShared(evs) {
+    var p = { kind: 'shared', evs: evs }, f = bestFit(p), groups = [];
+    if (f) groups = [evs];
+    else {
+      var cur = [], maxCols = TCOLS[TCOLS.length - 1];
+      evs.forEach(function (e) {
+        var trial = cur.concat([e]);
+        if (cur.length && !layout({ kind: 'shared', evs: trial }, MIN_FONT, maxCols)) { groups.push(cur); cur = [e]; }
+        else cur = trial;
+      });
+      if (cur.length) groups.push(cur);
+    }
+    return groups.map(function (g, i) {
+      var q = { kind: 'shared', evs: g, part: i + 1, parts: groups.length, key: 's:' + (i + 1) };
+      q.fit = (groups.length === 1 && f) || bestFit(q) || { font: MIN_FONT, cols: TCOLS[TCOLS.length - 1] };
+      return q;
+    });
+  }
+  function pageItems(p) {
+    if (p.kind === 'shared') { var a = []; p.evs.forEach(function (e) { a = a.concat(itemsOf(e)); }); return a; }
+    var b = []; p.secs.forEach(function (s) { b = b.concat(s.items); }); return b;
+  }
+  function pageMs(p) {
+    var s = 0; pageItems(p).forEach(function (i) { s += dn(i) ? DONE_S : OPEN_S; });
+    return Math.round(Math.max(MIN_S, s) * 1000);
+  }
+  function plan(evs) {               // start-time order; the shared page sits where its first small card starts
+    var pages = [], small = [], at = -1;
+    evs.forEach(function (e) {
+      if (!DEDICATED && itemsOf(e).length <= SMALL) { if (at < 0) at = pages.length; small.push(e); }
+      else pages = pages.concat(planCard(e));
+    });
+    if (small.length) pages.splice.apply(pages, [at, 0].concat(planShared(small)));
+    pages.forEach(function (p) { p.ms = pageMs(p); });
+    return pages;
+  }
+  // ================= render =================
+  var data = null, evs = [], pages = [], pg = 0;
+  function totals(items) { var d = items.filter(dn).length; return { d: d, n: items.length }; }
+  function setProgress(items) {
+    var t = totals(items);
+    $('bar').style.width = (t.n ? Math.round(t.d / t.n * 100) : 0) + '%';
+    $('progT').textContent = t.d + ' / ' + t.n + ' done' + (t.n ? ' · ' + Math.round(t.d / t.n * 100) + '%' : '');
   }
   function render() {
-    var all = 0, done = 0;
-    ev.checklists.forEach(function (cl) { (cl.items || []).forEach(function (i) { all++; if (i.done) done++; }); });
-    $('tabS').textContent = ev.name + (ev.range ? ' · ' + ev.range : '');
-    $('bar').style.width = (all ? Math.round(done / all * 100) : 0) + '%';
-    $('progT').textContent = done + ' / ' + all + ' done' + (all ? ' · ' + Math.round(done / all * 100) + '%' : '');
+    if (!pages.length) return;
     if (pg >= pages.length) pg = 0;
-    var f = fits[pg]; layout(pages[pg], f.font, f.cols);
+    var p = pages[pg];
+    $('tv').className = p.kind === 'card' ? (p.ev.theme || '') : '';
+    $('tabT').textContent = GAME ? 'Game Checklists' : 'Event Checklists';
+    $('tabS').textContent = p.kind === 'card'
+      ? p.ev.name + (p.ev.range ? ' · ' + p.ev.range : '')
+      : p.evs.length + ' event' + (p.evs.length === 1 ? '' : 's') + (p.parts > 1 ? ' · ' + p.part + ' of ' + p.parts : '');
+    setProgress(p.kind === 'card' ? itemsOf(p.ev) : pageItems(p));
+    layout(p, p.fit.font, p.fit.cols);
     var dots = '';
     if (pages.length > 1) {
       for (var i = 0; i < pages.length; i++) dots += '<i class="' + (i === pg ? 'on' : '') + '"></i>';
@@ -202,16 +335,46 @@ var SERVER = '';
     $('pg').innerHTML = dots;
     msg('');
   }
-  function hasItems(e) { return e && (e.checklists || []).some(function (cl) { return cl.items && cl.items.length; }); }
-  var sig = '';
-  function use(res) {                     // true if there's something to show; keeps the last good data on a bad refresh
-    if (!res || !res.ok || !Array.isArray(res.events)) return !!ev;
-    var e = pick(res.events);
-    if (!hasItems(e)) { if (ev && e && e.id === ev.id) return true; ev = null; return false; }   // thin refresh: keep old
-    var s = JSON.stringify(e.checklists) + e.name + e.range;
-    if (s !== sig) { sig = s; ev = e; plan(); render(); }
-    return true;
+  // refresh the counts on screen without redrawing (so a running animation isn't interrupted)
+  function refreshCounts() {
+    var p = pages[pg]; if (!p) return;
+    var es = p.kind === 'card' ? [p.ev] : p.evs;
+    es.forEach(function (e) {
+      var all = itemsOf(e);
+      setCount('ev:' + e.id, all);
+      lists(e).forEach(function (cl, i) { setCount(clKey(e, cl, i), cl.items); });
+    });
+    setProgress(p.kind === 'card' ? itemsOf(p.ev) : pageItems(p));
   }
+  function setCount(key, items) {
+    var el = cols.querySelector('[data-k="' + key.replace(/["\\]/g, '') + '"]'); if (!el) return;
+    var t = totals(items); el.textContent = t.d + '/' + t.n;
+    el.parentNode.classList.toggle('full', t.n > 0 && t.d >= t.n);
+  }
+  function keyOf(p) { return p ? p.key : ''; }
+  function replan(keepKey) {
+    evs = scoped(data || []);
+    pages = evs.length ? plan(evs) : [];
+    var k = pages.findIndex(function (p) { return p.key === keepKey; });
+    pg = k >= 0 ? k : Math.min(pg, Math.max(0, pages.length - 1));
+  }
+  // ---- data: keep the last good copy when a refresh comes back thin ----
+  var sig = '';
+  function take(res) {          // returns true if the data changed
+    if (!res || !res.ok || !Array.isArray(res.events)) return false;
+    var prev = {};
+    (data || []).forEach(function (e) { prev[e.id] = e; });
+    var fresh = res.events.map(function (e) {
+      var p = prev[e.id];
+      if (p && itemsOf(p).length && !itemsOf(e).length) return Object.assign({}, e, { checklists: p.checklists });
+      return e;
+    });
+    var s = JSON.stringify(fresh.map(function (e) { return [e.id, e.name, e.range, e.theme, e.checklists]; }));
+    data = fresh;
+    if (s === sig) return false;
+    sig = s; return true;
+  }
+  function load() { return fetch(server + '/api/work/events', { cache: 'no-store' }).then(function (r) { return r.json(); }); }
   function fontsReady() {
     if (!document.fonts || !document.fonts.load) return Promise.resolve();
     return Promise.race([
@@ -219,31 +382,170 @@ var SERVER = '';
       new Promise(function (ok) { setTimeout(ok, 3000); })
     ]);
   }
-  function load() { return fetch(server + '/api/work/events', { cache: 'no-store' }).then(function (r) { return r.json(); }); }
-  function refresh() { load().then(function (res) { if (!use(res) && !EMBED) msg('No hockey game checklists today'); }).catch(function () {}); }
-
-  if (EMBED) {
-    // Each page for PAGE_MS, then hand back to tv.html. Nothing to show: skip the slide.
+  // ================= check-off moments =================
+  function findItem(id) {
+    for (var e = 0; e < evs.length; e++) {
+      var ls = lists(evs[e]);
+      for (var c = 0; c < ls.length; c++)
+        for (var i = 0; i < ls[c].items.length; i++) if (ls[c].items[i].id === id) return { ev: evs[e], item: ls[c].items[i] };
+    }
+    return null;
+  }
+  function pageWith(id) {
+    return pages.findIndex(function (p) { return pageItems(p).some(function (i) { return i.id === id; }); });
+  }
+  var anim = false, queue = [];
+  // Plays queue[] one at a time: show the item's page with it unchecked, drop the banner, check it off.
+  function playMoments(onItem, onDone) {
+    anim = true;
+    (function next() {
+      var id = queue.shift();
+      if (id == null) { anim = false; onDone(); return; }
+      replan(keyOf(pages[pg]));
+      var f = findItem(id), at = f ? pageWith(id) : -1;
+      if (at < 0) { delete pending[id]; return next(); }            // not on today's checklists (anymore)
+      pg = at; render();
+      var row = cols.querySelector('.it[data-id="' + id.replace(/["\\]/g, '') + '"]');
+      if (row) row.classList.add('hot');
+      $('dropMsg').textContent = (f.item.by ? f.item.by + ' · ' : '') + f.item.name + ' · ' + f.ev.name;
+      $('dropCC').textContent = f.item.crew ? '+' + f.item.crew + ' Crew Credit' + (f.item.crew === 1 ? '' : 's') : '';
+      $('drop').classList.add('show');
+      onItem(id);
+      setTimeout(function () {                                       // check it off
+        delete pending[id];
+        if (row) {
+          row.classList.add('done', 'pop', 'flash');
+          row.querySelector('.bx').textContent = '✓';
+          if (f.item.at || f.item.by) row.title = [f.item.by, f.item.at ? clock(f.item.at) : ''].filter(Boolean).join(' · ');
+        }
+        refreshCounts();
+      }, 1600);
+      setTimeout(function () { $('drop').classList.remove('show'); }, ANIM_MS - 1200);
+      setTimeout(function () { if (row) row.classList.remove('hot'); next(); }, ANIM_MS);
+    })();
+  }
+  // ---- chime (only used when this page is opened on its own; inside tv.html the TV plays it) ----
+  var actx = null, chimeWave = null, lastDetect = 0, chimeFor = {};
+  function audio() {
+    if (!actx) { var AC = window.AudioContext || window.webkitAudioContext; if (AC) { try { actx = new AC(); } catch (e) {} } }
+    return actx;
+  }
+  ['pointerdown', 'keydown', 'touchstart'].forEach(function (t) {
+    window.addEventListener(t, function () { var a = audio(); if (a && a.state === 'suspended') a.resume(); }, { passive: true });
+  });
+  function playChime() {
+    if (!CHIME) return;
+    var a = audio(); if (!a) return;
+    try {
+      if (a.state === 'suspended') a.resume();
+      // "Unlock" fanfare: quick G-C-E rise into a ringing C major chord. Half bell tone, half 8-bit square.
+      if (!chimeWave) {
+        var n = 16, re = new Float32Array(n), im = new Float32Array(n);
+        im[1] = 0.55; im[2] = 0.275; im[3] = 0.1375;
+        for (var k = 1; k < n; k += 2) im[k] += 0.45 * 1.1 * 4 / (Math.PI * k);
+        chimeWave = a.createPeriodicWave(re, im);
+      }
+      var out = a.createGain(); out.gain.value = CHIME * 0.32; out.connect(a.destination);
+      [[0.10, 0.12], [0.15, 0.06]].forEach(function (e) {           // short room echo
+        var d = a.createDelay(0.3), g = a.createGain(); d.delayTime.value = e[0]; g.gain.value = e[1];
+        out.connect(d); d.connect(g); g.connect(a.destination);
+      });
+      var t0 = a.currentTime + 0.02;
+      function note(freq, at, dur, amp, decay, vib) {
+        var t = t0 + at, o = a.createOscillator(), g = a.createGain();
+        o.setPeriodicWave(chimeWave); o.frequency.value = freq;
+        if (vib) {
+          var lfo = a.createOscillator(), lg = a.createGain();
+          lfo.frequency.value = 6; lg.gain.setValueAtTime(0, t); lg.gain.linearRampToValueAtTime(freq * vib, t + 0.15);
+          lfo.connect(lg); lg.connect(o.frequency); lfo.start(t); lfo.stop(t + dur);
+        }
+        g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(amp, t + 0.006);
+        g.gain.setTargetAtTime(0, t + 0.006, decay);
+        g.gain.setValueAtTime(amp * Math.exp(-(dur - 0.026) / decay), t + dur - 0.02);
+        g.gain.linearRampToValueAtTime(0, t + dur);
+        o.connect(g); g.connect(out); o.start(t); o.stop(t + dur + 0.01);
+      }
+      [392.0, 523.25, 659.25].forEach(function (f, i) { note(f, i * 0.08, 0.14, 0.30, 0.09, 0); });
+      [[1046.5, 0.36], [783.99, 0.24], [659.25, 0.20]].forEach(function (c) { note(c[0], 0.24, 0.76, c[1], 0.32, 0.004); });
+    } catch (e) {}
+  }
+  // ================= modes =================
+  window.__lwc = function () {                 // for troubleshooting
+    return { pages: pages.map(function (p) { return { key: p.key, kind: p.kind, ms: p.ms, fit: p.fit, items: pageItems(p).length,
+             events: p.kind === 'card' ? [p.ev.name] : p.evs.map(function (e) { return e.name; }) }; }), pg: pg, anim: anim };
+  };
+  if (EMBED && CHECK.length) {
+    // ---- tv.html check-off moment(s) ----
+    var told = false;
     load().then(function (res) { return fontsReady().then(function () { return res; }); }).then(function (res) {
-      if (!use(res)) { tell('none'); return; }
-      tell('ready');
-      var poll = setInterval(refresh, 15000);
-      var shown = 1;
-      var t = setInterval(function () {
-        if (shown >= pages.length) { clearInterval(t); clearInterval(poll); tell('done'); return; }
-        pg = shown++; render();
-      }, PAGE_MS);
-    }).catch(function () { tell('none'); });
+      take(res);
+      CHECK.forEach(function (id) { pending[id] = 1; queue.push(id); });
+      replan('');
+      playMoments(function (id) {
+        if (!told) { told = true; tell('cko', 'ready'); }
+        tell('cko', 'item', { id: id });
+      }, function () { tell('cko', told ? 'done' : 'none'); });
+    }).catch(function () { tell('cko', 'none'); });
+  } else if (EMBED) {
+    // ---- tv.html Checklists slide: each page for its own time, then hand back ----
+    load().then(function (res) { return fontsReady().then(function () { return res; }); }).then(function (res) {
+      take(res); replan('');
+      if (!pages.length) { tell('chk', 'none'); return; }
+      pg = 0; render();
+      var total = 0; pages.forEach(function (p) { total += p.ms; });
+      tell('chk', 'ready', { ms: total });
+      var poll = setInterval(function () {
+        load().then(function (r) { if (take(r)) { var k = keyOf(pages[pg]); replan(k); if (pages.length) render(); } }).catch(function () {});
+      }, 15000);
+      (function flip() {
+        setTimeout(function () {
+          pg++;
+          if (pg >= pages.length) { clearInterval(poll); tell('chk', 'done'); return; }
+          render(); flip();
+        }, (pages[pg] && pages[pg].ms) || MIN_S * 1000);
+      })();
+    }).catch(function () { tell('chk', 'none'); });
   } else {
-    fontsReady().then(function () {
-      load().then(function (res) { if (!use(res)) msg((res && res.error) || 'No hockey game checklists today'); })
-            .catch(function () { msg('Can’t reach ' + server); });
-    });
+    // ---- on its own: rotate, refresh, and play check-offs here ----
+    var known = null, flipAt = 0, held = null;
+    function detect() {
+      var now = {}, found = [];
+      (data || []).forEach(function (e) { itemsOf(e).forEach(function (i) {
+        now[i.id] = !!i.done;
+        if (known && i.done && known[i.id] === false && !pending[i.id]) { pending[i.id] = 1; queue.push(i.id); found.push(i.id); }
+      }); });
+      if (found.length) {
+        if (Date.now() - lastDetect >= CHIME_QUIET_MS) chimeFor[found[0]] = 1;
+        lastDetect = Date.now();
+      }
+      known = Object.assign(known || {}, now);
+      return found.length > 0;
+    }
+    function startMoments() {
+      if (anim || !queue.length) return;
+      var back = keyOf(pages[pg]);
+      playMoments(function (id) { if (chimeFor[id]) { delete chimeFor[id]; playChime(); } },
+                  function () { if (held) { take(held); held = null; detect(); } replan(back); render(); flipAt = Date.now() + ((pages[pg] && pages[pg].ms) || 5000); startMoments(); });
+    }
+    function refresh() {
+      load().then(function (res) {
+        if (anim) { held = res; return; }                           // don't redraw under a check-off moment
+        var changed = take(res);
+        if (!res || !res.ok) { if (!pages.length) msg((res && res.error) || 'Can’t load checklists'); return; }
+        var hit = detect();
+        if (changed) { replan(keyOf(pages[pg])); if (pages.length) render(); else msg('No checklists today'); }
+        if (hit) startMoments();
+      }).catch(function () { if (!pages.length) msg('Can’t reach ' + server); });
+    }
+    fontsReady().then(function () { refresh(); });
     setInterval(refresh, 15000);
-    setInterval(function () { if (ev && pages.length > 1) { pg = (pg + 1) % pages.length; render(); } }, PAGE_MS);
+    setInterval(function () {
+      if (anim || !pages.length || Date.now() < flipAt) return;
+      if (flipAt) { pg = (pg + 1) % pages.length; render(); }
+      flipAt = Date.now() + pages[pg].ms;
+    }, 250);
     setTimeout(function () { location.reload(); }, 6 * 3600 * 1000);
   }
-  window.__lwc = function () { return { pages: pages.length, fits: fits, ev: ev && ev.name }; };   // for troubleshooting
 })();
 </script>
 </body>
