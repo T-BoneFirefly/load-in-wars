@@ -1,6 +1,6 @@
 # Load-In Wars (v3: Arena Edition)
 
-Async, turn-based artillery for the crew. 2–8 players, any team mix. Runs on the Pi on **port 8090** (stats relay stays on 8080).
+Async, turn-based artillery for the crew. 2–8 players, any team mix. Runs on Pi500 on **port 8090** (stats relay stays on 8080).
 
 ## The arena
 Every match generates a new arena-floor layout: seating bowl (stepped tiers — jump to climb), vomitory tunnel,
